@@ -1,29 +1,24 @@
 /**
  * MapPage.tsx
- * 行程地图页面
+ * 行程地图页面（React Leaflet + 高德 JS API）
  *
- * 功能：
- *   1. 调用 /api/map/html 获取 Folium HTML，嵌入 <iframe>
- *   2. 地图中城市热点点击 → 接收 postMessage → 右侧显示该城市照片
- *   3. 照片缩略图通过 /api/media/thumbnail 加载
- *   4. 点击照片 → 通过 Electron IPC 用系统程序打开
+ * - 站点/路线由 /api/map/data 提供（WGS-84）
+ * - 高德使用 JS API，OSM 使用 Leaflet
+ * - 支持「原图 / 手绘」两种风格切换
  */
-import { useEffect, useState, useCallback } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useAppStore } from "@/store/appStore";
-import { apiGet, apiText, backendUrl } from "@/api/backend";
+import { apiGet, backendUrl } from "@/api/backend";
+import {
+  TripMap,
+  type MapData,
+  type MapProvider,
+  type MapStop,
+  type MapStyle,
+} from "@/components/map/TripMap";
 import clsx from "clsx";
 
-const THUMB_WIDTH = 160; // 缩略图宽度 px
-
-// ── 类型 ─────────────────────────────────────────────────────
-
-interface HotspotInfo {
-  city: string;
-  province: string;
-  lat: number;
-  lng: number;
-  total: number;
-}
+const THUMB_WIDTH = 160;
 
 interface PhotoFile {
   id: number;
@@ -34,9 +29,8 @@ interface PhotoFile {
   datetime_original: string | null;
   city: string | null;
   province: string | null;
+  area_name?: string;
 }
-
-// ── 缩略图卡片 ───────────────────────────────────────────────
 
 function PhotoCard({
   photo,
@@ -47,12 +41,10 @@ function PhotoCard({
 }) {
   const filePath = photo.current_path || photo.original_path;
   const isVideo = photo.file_type === "video";
-  const thumbUrl =
-    backendUrl(`/api/media/thumbnail?path=${encodeURIComponent(filePath)}&width=${THUMB_WIDTH}&quality=70`);
-
-  const date = photo.datetime_original
-    ? photo.datetime_original.slice(0, 10)
-    : "";
+  const thumbUrl = backendUrl(
+    `/api/media/thumbnail?path=${encodeURIComponent(filePath)}&width=${THUMB_WIDTH}&quality=70`
+  );
+  const date = photo.datetime_original ? photo.datetime_original.slice(0, 10) : "";
 
   return (
     <button
@@ -79,16 +71,12 @@ function PhotoCard({
           }}
         />
       )}
-
-      {/* 悬停遮罩 */}
       <div className="absolute inset-0 bg-black/0 group-hover:bg-black/40 transition-all flex items-end">
         <div className="w-full px-1.5 py-1 bg-gradient-to-t from-black/70 to-transparent opacity-0 group-hover:opacity-100 transition-opacity">
           <div className="text-xs text-white truncate">{photo.file_name}</div>
           {date && <div className="text-xs text-slate-300">{date}</div>}
         </div>
       </div>
-
-      {/* 视频徽章 */}
       {isVideo && (
         <div className="absolute top-1 right-1 bg-black/60 text-white text-xs px-1 rounded">
           VIDEO
@@ -98,35 +86,40 @@ function PhotoCard({
   );
 }
 
-// ── 照片侧边栏 ───────────────────────────────────────────────
-
 function PhotoSidebar({
   hotspot,
   photos,
+  total,
   loading,
   onClose,
   onOpen,
 }: {
-  hotspot: HotspotInfo;
+  hotspot: MapStop;
   photos: PhotoFile[];
+  total: number;
   loading: boolean;
   onClose: () => void;
   onOpen: (path: string) => void;
 }) {
+  const dateRange = [hotspot.start_date?.slice(0, 10), hotspot.end_date?.slice(0, 10)]
+    .filter(Boolean)
+    .filter((v, i, arr) => arr.indexOf(v) === i)
+    .join(" → ");
+
   return (
     <div className="h-full flex flex-col bg-slate-900 border-l border-slate-700/50">
-      {/* 标题 */}
       <div className="flex items-center justify-between px-4 py-3 border-b border-slate-700/50 flex-shrink-0">
-        <div>
-          <div className="text-sm font-semibold text-slate-200">
-            📍 {hotspot.city}
+        <div className="min-w-0">
+          <div className="text-sm font-semibold text-slate-200 truncate">
+            📍 {hotspot.name}
           </div>
-          {hotspot.province && (
-            <div className="text-xs text-slate-400 mt-0.5">{hotspot.province}</div>
-          )}
+          <div className="text-xs text-slate-400 mt-0.5 truncate">
+            {[hotspot.city, hotspot.province].filter(Boolean).join(" · ")}
+            {dateRange ? ` · ${dateRange}` : ""}
+          </div>
         </div>
-        <div className="flex items-center gap-2">
-          <span className="text-xs text-slate-500">{hotspot.total} 张</span>
+        <div className="flex items-center gap-2 flex-shrink-0">
+          <span className="text-xs text-slate-500">{total} 张</span>
           <button
             onClick={onClose}
             className="text-slate-500 hover:text-slate-300 text-lg leading-none transition-colors"
@@ -136,7 +129,6 @@ function PhotoSidebar({
         </div>
       </div>
 
-      {/* 照片网格 */}
       <div className="flex-1 overflow-y-auto p-3">
         {loading ? (
           <div className="flex items-center justify-center h-full text-slate-500 text-sm">
@@ -156,9 +148,9 @@ function PhotoSidebar({
                 <PhotoCard key={photo.id} photo={photo} onOpen={onOpen} />
               ))}
             </div>
-            {hotspot.total > photos.length && (
+            {total > photos.length && (
               <div className="text-center text-xs text-slate-500 mt-3">
-                显示前 {photos.length} 张，共 {hotspot.total} 张
+                显示前 {photos.length} 张，共 {total} 张
               </div>
             )}
           </>
@@ -168,75 +160,123 @@ function PhotoSidebar({
   );
 }
 
-// ── 主页面 ───────────────────────────────────────────────────
+function ModePill({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      className={clsx(
+        "px-2.5 py-1 rounded-md text-xs transition-colors border",
+        active
+          ? "bg-emerald-700/40 border-emerald-600/60 text-emerald-200"
+          : "bg-slate-800 border-slate-700 text-slate-400 hover:text-slate-200"
+      )}
+    >
+      {children}
+    </button>
+  );
+}
 
 export default function MapPage() {
   const { sourceFolderPath, outputFolderPath, setCurrentPage } = useAppStore();
 
-  const [mapHtml, setMapHtml] = useState<string>("");
+  const [mapData, setMapData] = useState<MapData | null>(null);
   const [mapLoading, setMapLoading] = useState(true);
-  const [mapError, setMapError] = useState<string>("");
+  const [mapError, setMapError] = useState("");
+  const [provider, setProvider] = useState<MapProvider>("gaode");
+  const [style, setStyle] = useState<MapStyle>("hand");
+  const [amapKey, setAmapKey] = useState("");
+  const [amapSecurityCode, setAmapSecurityCode] = useState("");
+  const [configLoaded, setConfigLoaded] = useState(false);
 
-  const [hotspot, setHotspot] = useState<HotspotInfo | null>(null);
+  const [hotspot, setHotspot] = useState<MapStop | null>(null);
   const [photos, setPhotos] = useState<PhotoFile[]>([]);
+  const [photosTotal, setPhotosTotal] = useState(0);
   const [photosLoading, setPhotosLoading] = useState(false);
 
-  // ── 加载地图 HTML ───────────────────────────────────────────
-
-  const loadMap = useCallback(async () => {
+  const loadMapData = useCallback(async () => {
     setMapLoading(true);
     setMapError("");
     try {
       const params = new URLSearchParams();
       if (sourceFolderPath) params.set("folder_path", sourceFolderPath);
-      const html = await apiText(`/api/map/html?${params}`);
-      setMapHtml(html);
+      const json = await apiGet<any>(`/api/map/data?${params}`);
+      if (json.success) {
+        setMapData(json.data);
+      } else {
+        setMapError(json.error || "地图数据加载失败");
+      }
     } catch (e) {
-      setMapError(`地图加载失败：${e}`);
+      setMapError(`地图数据加载失败：${e}`);
     } finally {
       setMapLoading(false);
     }
   }, [sourceFolderPath]);
 
   useEffect(() => {
-    loadMap();
-  }, [loadMap]);
-
-  // ── 监听 iframe postMessage ─────────────────────────────────
+    loadMapData();
+  }, [loadMapData]);
 
   useEffect(() => {
-    const handler = (e: MessageEvent) => {
-      if (e.data?.type !== "tripmap_click") return;
-      const { city, province, lat, lng, total } = e.data as HotspotInfo & {
-        type: string;
-      };
-      setHotspot({ city, province, lat, lng, total });
-      loadCityPhotos(city, province);
+    let cancelled = false;
+    apiGet<any>("/api/map/config")
+      .then((json) => {
+        if (cancelled) return;
+        if (json.success) {
+          setAmapKey(json.data.gaode_js_key || "");
+          setAmapSecurityCode(json.data.gaode_security_code || "");
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setConfigLoaded(true);
+      });
+    return () => {
+      cancelled = true;
     };
-    window.addEventListener("message", handler);
-    return () => window.removeEventListener("message", handler);
-  }, [sourceFolderPath]);
+  }, []);
 
-  // ── 加载城市照片 ────────────────────────────────────────────
+  // 没有 JS Key 时自动回退 OSM，避免空白地图
+  useEffect(() => {
+    if (configLoaded && !amapKey) setProvider("osm");
+  }, [configLoaded, amapKey]);
 
-  const loadCityPhotos = async (city: string, province: string) => {
+  const loadStopPhotos = async (stop: MapStop) => {
     setPhotosLoading(true);
     setPhotos([]);
+    setPhotosTotal(stop.count);
     try {
-      const params = new URLSearchParams({ city, limit: "60" });
+      const params = new URLSearchParams({ limit: "60" });
+      if (stop.area_name) params.set("area", stop.area_name);
+      else if (stop.city) params.set("city", stop.city);
       if (sourceFolderPath) params.set("folder_path", sourceFolderPath);
       const json = await apiGet<any>(`/api/map/photos?${params}`);
       if (json.success) {
-        setPhotos(json.data.files);
+        setPhotos(json.data.files || []);
+        setPhotosTotal(json.data.total ?? stop.count);
       }
     } catch (e) {
-      console.error("加载城市照片失败:", e);
+      console.error("加载站点照片失败:", e);
     } finally {
       setPhotosLoading(false);
     }
   };
 
-  // ── 打开照片 ────────────────────────────────────────────────
+  const handleSelectStop = (stop: MapStop) => {
+    setHotspot(stop);
+    loadStopPhotos(stop);
+  };
+
+  const handleMapError = useCallback((msg: string) => {
+    setMapError(msg);
+  }, []);
 
   const handleOpenPhoto = (filePath: string) => {
     const electronAPI = (window as any).electronAPI;
@@ -247,25 +287,34 @@ export default function MapPage() {
     }
   };
 
-  // ── 渲染 ─────────────────────────────────────────────────
-
   return (
     <div className="h-full flex flex-col">
-      {/* 页头 */}
       <div className="flex items-center justify-between px-6 py-3 border-b border-slate-700/50 flex-shrink-0 bg-slate-900/60">
-        <div>
+        <div className="min-w-0">
           <h1 className="text-base font-bold text-slate-100">🗺️ 行程地图</h1>
-          <p className="text-xs text-slate-400 mt-0.5">
-            {sourceFolderPath ? (
-              <span className="font-mono">{sourceFolderPath}</span>
-            ) : (
-              "显示所有已扫描的 GPS 照片位置"
-            )}
+          <p className="text-xs text-slate-400 mt-0.5 truncate">
+            {sourceFolderPath || "显示所有已扫描的 GPS 照片位置"}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap justify-end">
+          <div className="flex items-center gap-1 bg-slate-800/80 p-1 rounded-lg border border-slate-700">
+            <ModePill active={provider === "gaode"} onClick={() => setProvider("gaode")}>
+              高德
+            </ModePill>
+            <ModePill active={provider === "osm"} onClick={() => setProvider("osm")}>
+              OSM
+            </ModePill>
+          </div>
+          <div className="flex items-center gap-1 bg-slate-800/80 p-1 rounded-lg border border-slate-700">
+            <ModePill active={style === "original"} onClick={() => setStyle("original")}>
+              原图
+            </ModePill>
+            <ModePill active={style === "hand"} onClick={() => setStyle("hand")}>
+              ✍️ 手绘
+            </ModePill>
+          </div>
           <button
-            onClick={loadMap}
+            onClick={loadMapData}
             disabled={mapLoading}
             className="text-xs text-slate-400 hover:text-slate-200 border border-slate-700 hover:border-slate-600 px-3 py-1.5 rounded-lg transition-colors"
           >
@@ -275,13 +324,9 @@ export default function MapPage() {
             <button
               onClick={() => {
                 const electronAPI = (window as any).electronAPI;
-                if (electronAPI?.openPath) {
-                  electronAPI.openPath(outputFolderPath);
-                } else {
-                  alert(`归档输出目录：\n${outputFolderPath}`);
-                }
+                if (electronAPI?.openPath) electronAPI.openPath(outputFolderPath);
+                else alert(`归档输出目录：\n${outputFolderPath}`);
               }}
-              title={`打开归档目录：${outputFolderPath}`}
               className="text-xs text-slate-400 hover:text-emerald-400 border border-slate-700 hover:border-emerald-700/50 px-3 py-1.5 rounded-lg transition-colors"
             >
               📂 打开归档目录
@@ -296,47 +341,75 @@ export default function MapPage() {
         </div>
       </div>
 
-      {/* 主体：地图 + 可选侧边栏 */}
       <div className="flex-1 flex overflow-hidden">
-        {/* 地图区 */}
         <div
           className={clsx(
-            "flex-1 relative overflow-hidden transition-all duration-300",
+            "relative overflow-hidden transition-all duration-300",
             hotspot ? "basis-[62%]" : "basis-full"
           )}
         >
-          {mapLoading && (
-            <div className="absolute inset-0 bg-slate-900 flex flex-col items-center justify-center z-10 text-slate-400">
+          { (mapLoading || !configLoaded) && (
+            <div className="absolute inset-0 bg-slate-900 flex flex-col items-center justify-center z-30 text-slate-400">
               <div className="text-4xl mb-3 animate-pulse">🗺️</div>
-              <div className="text-sm">正在生成地图...</div>
-              <div className="text-xs mt-1 opacity-50">首次生成需要几秒钟</div>
+              <div className="text-sm">正在计算站点与路线...</div>
+              <div className="text-xs mt-1 opacity-50">首次加载会调用高德路线</div>
             </div>
           )}
 
-          {mapError && (
-            <div className="absolute inset-0 bg-slate-900 flex flex-col items-center justify-center z-10">
+          {mapError && !mapLoading && (
+            <div className="absolute inset-0 bg-slate-900 flex flex-col items-center justify-center z-30">
               <div className="text-4xl mb-3">❌</div>
-              <div className="text-sm text-red-400">{mapError}</div>
-              <button
-                onClick={loadMap}
-                className="mt-4 px-4 py-2 bg-slate-700 hover:bg-slate-600 rounded-lg text-sm text-slate-300 transition-colors"
-              >
-                重试
-              </button>
+              <div className="text-sm text-red-400 max-w-lg text-center px-6">{mapError}</div>
+              <div className="flex gap-2 mt-4">
+                <button
+                  onClick={loadMapData}
+                  className="px-4 py-2 bg-slate-700 hover:bg-slate-600 rounded-lg text-sm text-slate-300"
+                >
+                  重试
+                </button>
+                {provider === "gaode" && (
+                  <button
+                    onClick={() => { setProvider("osm"); setMapError(""); }}
+                    className="px-4 py-2 bg-blue-700 hover:bg-blue-600 rounded-lg text-sm text-white"
+                  >
+                    改用 OSM
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
-          {mapHtml && !mapLoading && (
-            <iframe
-              srcDoc={mapHtml}
-              title="TripTrace 行程地图"
-              className="w-full h-full border-0"
-              sandbox="allow-scripts allow-same-origin"
+          {!mapLoading && configLoaded && !mapError && mapData && mapData.stops.length > 0 && (
+            <TripMap
+              data={mapData}
+              provider={provider}
+              style={style}
+              activeStopId={hotspot?.id}
+              amapKey={amapKey}
+              amapSecurityCode={amapSecurityCode}
+              onSelect={handleSelectStop}
+              onError={handleMapError}
             />
           )}
 
-          {/* 提示（无地图时） */}
-          {!mapHtml && !mapLoading && !mapError && (
+          {!mapLoading && configLoaded && !mapError && mapData && mapData.stops.length > 0 && (
+            <div className="absolute left-3 bottom-3 z-20 bg-slate-900/85 backdrop-blur border border-slate-700/70 rounded-lg px-3 py-2 text-[11px] text-slate-300 space-y-1 pointer-events-none">
+              <div className="flex items-center gap-2">
+                <span className="inline-block w-6 h-[3px] rounded bg-blue-500" />
+                驾车路线
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="inline-block w-6 h-[3px] rounded bg-amber-500 opacity-80" />
+                长途/航班
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="inline-block w-6 h-[3px] border-t-2 border-dashed border-amber-600" />
+                路线估算
+              </div>
+            </div>
+          )}
+
+          {!mapLoading && configLoaded && !mapError && (!mapData || mapData.stops.length === 0) && (
             <div className="absolute inset-0 flex flex-col items-center justify-center text-slate-500">
               <div className="text-5xl mb-3 opacity-30">🗺️</div>
               <div className="text-sm">暂无地图数据</div>
@@ -353,16 +426,17 @@ export default function MapPage() {
           )}
         </div>
 
-        {/* 照片侧边栏（点击热点后显示） */}
         {hotspot && (
           <div className="w-[38%] flex-shrink-0 overflow-hidden">
             <PhotoSidebar
               hotspot={hotspot}
               photos={photos}
+              total={photosTotal}
               loading={photosLoading}
               onClose={() => {
                 setHotspot(null);
                 setPhotos([]);
+                setPhotosTotal(0);
               }}
               onOpen={handleOpenPhoto}
             />

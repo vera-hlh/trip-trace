@@ -1,22 +1,35 @@
 """
-地图生成接口
+地图数据接口
 
-GET /api/map/html    - 生成并返回 Folium 地图 HTML
-GET /api/map/photos  - 获取指定城市的照片列表（热点点击后调用）
+GET /api/map/config  - 高德 JS API 配置（Key 只在本地返回）
+GET /api/map/data    - 站点、路线几何（供 Leaflet / 高德前端渲染）
+GET /api/map/html    - 旧版 Folium HTML（保留兼容）
+GET /api/map/photos  - 指定景区/城市的照片列表
 """
+import asyncio
 import logging
+import math
 import os
+from datetime import datetime
 
+import httpx
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import HTMLResponse
-from sqlalchemy import select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.database import get_db
 from app.models.file import MediaFile
+from app.services.metadata_service import _gcj02_to_wgs84
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+# 路线缓存：避免刷新地图时反复消耗高德配额
+_ROUTE_CACHE: dict[str, list[tuple[float, float]] | None] = {}
+_ROUTE_CACHE_MAX = 256
+_ROUTE_LOCK = asyncio.Lock()
 
 
 # ── 共用：加载数据库文件 ─────────────────────────────────────
@@ -24,8 +37,7 @@ router = APIRouter()
 async def _load_files(
     db: AsyncSession,
     folder_path: str | None = None,
-) -> list:
-    """从数据库加载文件，可选按文件夹路径过滤"""
+) -> list[MediaFile]:
     if folder_path and folder_path.strip():
         prefix = os.path.normpath(folder_path.strip()).rstrip("\\/") + os.sep
         result = await db.execute(
@@ -37,72 +49,305 @@ async def _load_files(
         result = await db.execute(
             select(MediaFile).order_by(MediaFile.datetime_original)
         )
-    return result.scalars().all()
+    return list(result.scalars().all())
 
 
-# ── 接口实现 ─────────────────────────────────────────────────
+# ── 坐标与路线 ───────────────────────────────────────────────
+
+def _parse_dt(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", ""))
+    except (ValueError, TypeError):
+        return None
+
+
+def _haversine_km(a: tuple[float, float], b: tuple[float, float]) -> float:
+    lat1, lon1 = a
+    lat2, lon2 = b
+    radius = 6371.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    h = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * radius * math.asin(math.sqrt(h))
+
+
+def _wgs_to_gcj(lng: float, lat: float) -> tuple[float, float]:
+    """WGS-84 → GCJ-02，用于高德底图。"""
+    a = 6378245.0
+    ee = 0.00669342162296594323
+
+    def transform_lat(x: float, y: float) -> float:
+        r = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * math.sqrt(abs(x))
+        r += (20.0 * math.sin(6.0 * x * math.pi) + 20.0 * math.sin(2.0 * x * math.pi)) * 2.0 / 3.0
+        r += (20.0 * math.sin(y * math.pi) + 40.0 * math.sin(y / 3.0 * math.pi)) * 2.0 / 3.0
+        r += (160.0 * math.sin(y / 12.0 * math.pi) + 320 * math.sin(y * math.pi / 30.0)) * 2.0 / 3.0
+        return r
+
+    def transform_lng(x: float, y: float) -> float:
+        r = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * math.sqrt(abs(x))
+        r += (20.0 * math.sin(6.0 * x * math.pi) + 20.0 * math.sin(2.0 * x * math.pi)) * 2.0 / 3.0
+        r += (20.0 * math.sin(x * math.pi) + 40.0 * math.sin(x / 3.0 * math.pi)) * 2.0 / 3.0
+        r += (150.0 * math.sin(x / 12.0 * math.pi) + 300.0 * math.sin(x / 30.0 * math.pi)) * 2.0 / 3.0
+        return r
+
+    dlat = transform_lat(lng - 105.0, lat - 35.0)
+    dlng = transform_lng(lng - 105.0, lat - 35.0)
+    radlat = lat / 180.0 * math.pi
+    magic = math.sin(radlat)
+    magic = 1 - ee * magic * magic
+    sqrtmagic = math.sqrt(magic)
+    dlat = (dlat * 180.0) / ((a * (1 - ee)) / (magic * sqrtmagic) * math.pi)
+    dlng = (dlng * 180.0) / (a / sqrtmagic * math.cos(radlat) * math.pi)
+    return lng + dlng, lat + dlat
+
+
+def _curve_points(
+    a: tuple[float, float],
+    b: tuple[float, float],
+    offset_ratio: float = 0.08,
+    count: int = 36,
+) -> list[tuple[float, float]]:
+    """在两点之间画一条轻微弯曲的线，用于长途/无法路由的段。"""
+    lat1, lon1 = a
+    lat2, lon2 = b
+    mid_lat = (lat1 + lat2) / 2
+    mid_lon = (lon1 + lon2) / 2
+    dx, dy = lon2 - lon1, lat2 - lat1
+    length = math.hypot(dx, dy) or 1e-6
+    # 垂直方向偏移，形成柔和弧线
+    ox, oy = -dy / length, dx / length
+    ctrl_lat = mid_lat + oy * length * offset_ratio
+    ctrl_lon = mid_lon + ox * length * offset_ratio
+    points = []
+    for i in range(count + 1):
+        t = i / count
+        lat = (1 - t) ** 2 * lat1 + 2 * (1 - t) * t * ctrl_lat + t ** 2 * lat2
+        lon = (1 - t) ** 2 * lon1 + 2 * (1 - t) * t * ctrl_lon + t ** 2 * lon2
+        points.append((lat, lon))
+    return points
+
+
+def _cache_key(a: tuple[float, float], b: tuple[float, float]) -> str:
+    return f"{a[0]:.4f},{a[1]:.4f}->{b[0]:.4f},{b[1]:.4f}"
+
+
+async def _driving_points(
+    a: tuple[float, float],
+    b: tuple[float, float],
+) -> list[tuple[float, float]] | None:
+    """高德驾车路线；坐标为 WGS，出参也是 WGS。失败返回 None。"""
+    if not settings.gaode_api_key:
+        return None
+    key = _cache_key(a, b)
+    if key in _ROUTE_CACHE:
+        return _ROUTE_CACHE[key]
+
+    ga, gb = _wgs_to_gcj(a[1], a[0]), _wgs_to_gcj(b[1], b[0])
+    params = {
+        "key": settings.gaode_api_key,
+        "origin": f"{ga[0]},{ga[1]}",
+        "destination": f"{gb[0]},{gb[1]}",
+        "extensions": "base",
+        "strategy": "0",
+        "output": "json",
+    }
+    try:
+        async with _ROUTE_LOCK:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                resp = await client.get(
+                    "https://restapi.amap.com/v3/direction/driving", params=params
+                )
+            data = resp.json()
+            # 高德 QPS 限制时稍微退避
+            await asyncio.sleep(0.35)
+        if data.get("status") != "1":
+            logger.warning("高德路线失败：%s", data.get("info"))
+            _ROUTE_CACHE[key] = None
+            return None
+        path = ((data.get("route", {}).get("paths") or [{}])[0])
+        points: list[tuple[float, float]] = []
+        for step in path.get("steps") or []:
+            for pair in (step.get("polyline") or "").split(";"):
+                if not pair:
+                    continue
+                lon, lat = pair.split(",")
+                wlng, wlat = _gcj02_to_wgs84(float(lon), float(lat))
+                points.append((wlat, wlng))
+        if len(points) < 2:
+            _ROUTE_CACHE[key] = None
+            return None
+        _ROUTE_CACHE[key] = points
+        if len(_ROUTE_CACHE) > _ROUTE_CACHE_MAX:
+            _ROUTE_CACHE.pop(next(iter(_ROUTE_CACHE)))
+        return points
+    except Exception as exc:
+        logger.warning("高德路线请求异常：%s", exc)
+        _ROUTE_CACHE[key] = None
+        return None
+
+
+# ── 配置 ─────────────────────────────────────────────────────
+
+@router.get("/map/config")
+async def get_map_config():
+    return {
+        "success": True,
+        "data": {
+            "gaode_js_key": settings.gaode_js_key,
+            "gaode_security_code": settings.gaode_js_security_code,
+        },
+    }
+
+
+# ── 站点与路线 ───────────────────────────────────────────────
+
+@router.get("/map/data")
+async def get_map_data(
+    folder_path: str | None = Query(None, description="可选：只显示该文件夹的照片"),
+    db: AsyncSession = Depends(get_db),
+):
+    files = await _load_files(db, folder_path)
+    gps_files = [
+        f for f in files
+        if f.has_gps and f.latitude is not None and f.longitude is not None
+    ]
+    if not gps_files:
+        return {"success": True, "data": {"stops": [], "legs": [], "bounds": None}}
+
+    groups: dict[tuple[str, str], list[MediaFile]] = {}
+    for f in gps_files:
+        label = (getattr(f, "area_name", "") or f.city or "未知地点").strip()
+        key = (f.city or "", label)
+        groups.setdefault(key, []).append(f)
+
+    def group_time(group: list[MediaFile]) -> datetime:
+        times = [_parse_dt(f.datetime_original) for f in group]
+        valid = [t for t in times if t is not None]
+        return min(valid) if valid else datetime.min
+
+    ordered = sorted(groups.items(), key=lambda item: group_time(item[1]))
+    stops = []
+    for idx, ((city, label), group) in enumerate(ordered):
+        count = len(group)
+        lat = sum(f.latitude for f in group) / count
+        lon = sum(f.longitude for f in group) / count
+        times = sorted(t for t in (_parse_dt(f.datetime_original) for f in group) if t)
+        first = group[0]
+        stops.append({
+            "id": f"s{idx}",
+            "name": label,
+            "city": city,
+            "province": first.province or "",
+            "country": first.country or "中国",
+            "area_name": getattr(first, "area_name", "") or "",
+            "lat": lat,
+            "lon": lon,
+            "count": count,
+            "start_date": times[0].isoformat(timespec="seconds") if times else None,
+            "end_date": times[-1].isoformat(timespec="seconds") if times else None,
+        })
+
+    legs = []
+    for i in range(len(stops) - 1):
+        a, b = stops[i], stops[i + 1]
+        pa = (a["lat"], a["lon"])
+        pb = (b["lat"], b["lon"])
+        distance = _haversine_km(pa, pb)
+        is_domestic = "中国" in (a["country"] or "") or (a["country"] or "").upper() in ("CN", "CHN")
+        if distance > 300:
+            points = _curve_points(pa, pb, 0.12)
+            mode = "long"
+        elif not is_domestic:
+            points = _curve_points(pa, pb, 0.08)
+            mode = "estimated"
+        else:
+            points = await _driving_points(pa, pb)
+            if points is None:
+                points = _curve_points(pa, pb, 0.05)
+                mode = "estimated"
+            else:
+                mode = "drive"
+        legs.append({
+            "from": a["id"],
+            "to": b["id"],
+            "mode": mode,
+            "distance_km": round(distance, 1),
+            "points": [[lat, lon] for lat, lon in points],
+        })
+
+    lats = [s["lat"] for s in stops]
+    lons = [s["lon"] for s in stops]
+    return {
+        "success": True,
+        "data": {
+            "stops": stops,
+            "legs": legs,
+            "bounds": {
+                "min_lat": min(lats),
+                "max_lat": max(lats),
+                "min_lon": min(lons),
+                "max_lon": max(lons),
+            },
+        },
+    }
+
+
+# ── 旧版 Folium HTML（保留兼容）──────────────────────────────
 
 @router.get("/map/html", response_class=HTMLResponse)
 async def get_map_html(
     folder_path: str | None = Query(None, description="可选：只显示该文件夹的照片"),
     db: AsyncSession = Depends(get_db),
 ):
-    """
-    生成并返回 Folium 交互地图 HTML。
-
-    前端通过 <iframe srcDoc="..."> 嵌入。
-    地图中城市热点按钮点击时通过 window.parent.postMessage 通知父页面。
-    """
     from app.services.map_service import generate_map_html
 
     files = await _load_files(db, folder_path)
-    html = generate_map_html(files)
-    return HTMLResponse(content=html)
+    return HTMLResponse(content=generate_map_html(files))
 
+
+# ── 照片 ─────────────────────────────────────────────────────
 
 @router.get("/map/photos")
 async def get_map_photos(
-    city: str | None = Query(None, description="城市名称（精确匹配）"),
+    city: str | None = Query(None, description="城市名称"),
+    area: str | None = Query(None, description="景区名称（优先）"),
     province: str | None = Query(None, description="省份名称（辅助筛选）"),
     limit: int = Query(60, ge=1, le=200, description="最大返回数量"),
     folder_path: str | None = Query(None, description="可选：限定文件夹范围"),
     db: AsyncSession = Depends(get_db),
 ):
-    """
-    获取指定城市的照片/视频列表。
-
-    前端在地图热点点击后调用此接口，获取该热点的完整文件列表。
-    """
     conditions = []
-
-    if city:
-        # 模糊匹配：支持 "哈尔滨 (Harbin)" 格式
+    if area:
+        conditions.append(MediaFile.area_name == area)
+    elif city:
         conditions.append(MediaFile.city.like(f"%{city}%"))
     elif province:
         conditions.append(MediaFile.province.like(f"%{province}%"))
     else:
-        # 兜底：返回所有有 GPS 的文件
-        conditions.append(MediaFile.has_gps == True)  # noqa
+        conditions.append(MediaFile.has_gps.is_(True))
 
-    # 文件夹过滤
     if folder_path and folder_path.strip():
         prefix = os.path.normpath(folder_path.strip()).rstrip("\\/") + os.sep
         conditions.append(MediaFile.original_path.like(f"{prefix}%"))
 
-    from sqlalchemy import and_
+    where = and_(*conditions)
+    total = (await db.execute(select(func.count(MediaFile.id)).where(where))).scalar_one()
     result = await db.execute(
         select(MediaFile)
-        .where(and_(*conditions) if conditions else True)
+        .where(where)
         .order_by(MediaFile.datetime_original)
         .limit(limit)
     )
-    files = result.scalars().all()
 
     return {
         "success": True,
         "data": {
             "city": city,
-            "total": len(files),
+            "area": area,
+            "total": total,
             "files": [
                 {
                     "id": f.id,
@@ -116,8 +361,9 @@ async def get_map_photos(
                     "city": f.city,
                     "province": f.province,
                     "country": f.country,
+                    "area_name": getattr(f, "area_name", "") or "",
                 }
-                for f in files
+                for f in result.scalars().all()
             ],
         },
     }

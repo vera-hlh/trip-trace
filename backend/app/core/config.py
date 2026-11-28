@@ -41,6 +41,10 @@ class Settings(BaseSettings):
     # 逆地理编码
     gaode_api_key: str = ""
 
+    # 地图（Web 端 JS API，和上面的 Web 服务 Key 不同）
+    gaode_js_key: str = ""
+    gaode_js_security_code: str = ""
+
     # 境外逆地理编码（公共 Nominatim 无需 Key；默认关闭，需显式开启）
     nominatim_enabled: bool = False
     nominatim_url: str = "https://nominatim.openstreetmap.org"
