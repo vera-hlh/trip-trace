@@ -130,6 +130,17 @@ def _curve_points(
     return points
 
 
+def _infer_transport(distance_km: float, is_domestic: bool) -> str:
+    """粗略推断交通方式；用户可在前端逐段覆盖。"""
+    if not is_domestic:
+        return "plane" if distance_km > 800 else "other"
+    if distance_km > 800:
+        return "plane"
+    if distance_km > 150:
+        return "train"
+    return "car"
+
+
 def _cache_key(a: tuple[float, float], b: tuple[float, float]) -> str:
     return f"{a[0]:.4f},{a[1]:.4f}->{b[0]:.4f},{b[1]:.4f}"
 
@@ -274,6 +285,7 @@ async def get_map_data(
             "from": a["id"],
             "to": b["id"],
             "mode": mode,
+            "transport": _infer_transport(distance, is_domestic),
             "distance_km": round(distance, 1),
             "points": [[lat, lon] for lat, lon in points],
         })

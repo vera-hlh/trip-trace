@@ -58,6 +58,7 @@ def test_map_data_groups_areas_and_route(tmp_path, monkeypatch):
             ]
             assert len(data["legs"]) == 2
             assert all(leg["mode"] == "drive" for leg in data["legs"])
+            assert all(leg["transport"] == "car" for leg in data["legs"])
 
             photos = await map_routes.get_map_photos(
                 city=None, area="三峡大坝旅游区", province=None,
@@ -91,6 +92,7 @@ def test_map_data_long_leg_uses_arc(tmp_path, monkeypatch):
             resp = await map_routes.get_map_data(None, db)
             leg = resp["data"]["legs"][0]
             assert leg["mode"] == "long"
+            assert leg["transport"] == "plane"
             assert len(leg["points"]) > 10
         await engine.dispose()
 

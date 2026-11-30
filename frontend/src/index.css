@@ -86,3 +86,28 @@ body {
   box-shadow: 2px 2px 0 rgba(90,65,45,0.25);
 }
 .amap-marker .map-stop-pin { transform: none; }
+
+
+/* 行进中的交通图标 */
+.map-move-icon {
+  background: transparent !important;
+  border: 0 !important;
+}
+.map-move-pin {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid #fff;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.45);
+  transform: translate(-18px, -18px);
+  color: #fff;
+}
+.map-move-pin.is-hand {
+  border-radius: 46% 54% 52% 48%;
+  border-color: #f5e8ce;
+  box-shadow: 2px 3px 0 rgba(90, 65, 45, 0.35);
+}
+.amap-marker .map-move-pin { transform: none; }

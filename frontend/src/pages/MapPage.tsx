@@ -15,7 +15,9 @@ import {
   type MapProvider,
   type MapStop,
   type MapStyle,
+  type RouteStyle,
 } from "@/components/map/TripMap";
+import { TransportIcon, TRANSPORT_LABELS, type TransportMode } from "@/components/map/transport";
 import clsx from "clsx";
 
 const THUMB_WIDTH = 160;
@@ -201,6 +203,15 @@ export default function MapPage() {
   const [photosTotal, setPhotosTotal] = useState(0);
   const [photosLoading, setPhotosLoading] = useState(false);
 
+  const [routeStyle, setRouteStyle] = useState<RouteStyle>("road");
+  const [transportOverrides, setTransportOverrides] = useState<Record<string, TransportMode>>({});
+  const [transportLoadedKey, setTransportLoadedKey] = useState("");
+  const [playing, setPlaying] = useState(false);
+  const [playToken, setPlayToken] = useState(0);
+  const [playSpeed, setPlaySpeed] = useState(1);
+  const [showHelp, setShowHelp] = useState(true);
+  const [showModes, setShowModes] = useState(false);
+
   const loadMapData = useCallback(async () => {
     setMapLoading(true);
     setMapError("");
@@ -248,6 +259,38 @@ export default function MapPage() {
     if (configLoaded && !amapKey) setProvider("osm");
   }, [configLoaded, amapKey]);
 
+  // 首次操作提示；用户关闭后不再自动弹出
+  useEffect(() => {
+    if (localStorage.getItem("tripmap-help-seen") === "1") setShowHelp(false);
+  }, []);
+
+  // 逐段交通方式按文件夹保存
+  const transportStorageKey = `tripmap-transport:${sourceFolderPath || "all"}`;
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(transportStorageKey);
+      const parsed = raw ? JSON.parse(raw) : null;
+      setTransportOverrides(parsed && typeof parsed === "object" ? parsed : {});
+    } catch {
+      setTransportOverrides({});
+    } finally {
+      setTransportLoadedKey(transportStorageKey);
+    }
+  }, [transportStorageKey]);
+  useEffect(() => {
+    if (transportLoadedKey !== transportStorageKey) return;
+    try {
+      localStorage.setItem(transportStorageKey, JSON.stringify(transportOverrides));
+    } catch {
+      // 忽略存储失败
+    }
+  }, [transportStorageKey, transportLoadedKey, transportOverrides]);
+
+  const closeHelp = () => {
+    setShowHelp(false);
+    localStorage.setItem("tripmap-help-seen", "1");
+  };
+
   const loadStopPhotos = async (stop: MapStop) => {
     setPhotosLoading(true);
     setPhotos([]);
@@ -270,6 +313,7 @@ export default function MapPage() {
   };
 
   const handleSelectStop = (stop: MapStop) => {
+    setPlaying(false);
     setHotspot(stop);
     loadStopPhotos(stop);
   };
@@ -277,6 +321,29 @@ export default function MapPage() {
   const handleMapError = useCallback((msg: string) => {
     setMapError(msg);
   }, []);
+
+  const legKey = (leg: { from: string; to: string }) => `${leg.from}->${leg.to}`;
+  const transportFor = (leg: { from: string; to: string; transport?: TransportMode }) =>
+    transportOverrides[legKey(leg)] || leg.transport || "car";
+
+  const handleTransportChange = (leg: { from: string; to: string }, mode: TransportMode) => {
+    setPlaying(false);
+    setTransportOverrides((prev) => ({ ...prev, [legKey(leg)]: mode }));
+  };
+
+  const handleRouteStyle = (style: RouteStyle) => {
+    setPlaying(false);
+    setRouteStyle(style);
+  };
+
+  const startPlay = () => {
+    if (!mapData || mapData.legs.length === 0) return;
+    setPlaying(true);
+    setPlayToken((v) => v + 1);
+  };
+
+  const stopName = (id: string) =>
+    mapData?.stops.find((s) => s.id === id)?.name || id;
 
   const handleOpenPhoto = (filePath: string) => {
     const electronAPI = (window as any).electronAPI;
@@ -298,21 +365,63 @@ export default function MapPage() {
         </div>
         <div className="flex items-center gap-2 flex-wrap justify-end">
           <div className="flex items-center gap-1 bg-slate-800/80 p-1 rounded-lg border border-slate-700">
-            <ModePill active={provider === "gaode"} onClick={() => setProvider("gaode")}>
+            <ModePill active={provider === "gaode"} onClick={() => { setPlaying(false); setProvider("gaode"); }}>
               高德
             </ModePill>
-            <ModePill active={provider === "osm"} onClick={() => setProvider("osm")}>
+            <ModePill active={provider === "osm"} onClick={() => { setPlaying(false); setProvider("osm"); }}>
               OSM
             </ModePill>
           </div>
           <div className="flex items-center gap-1 bg-slate-800/80 p-1 rounded-lg border border-slate-700">
-            <ModePill active={style === "original"} onClick={() => setStyle("original")}>
+            <ModePill active={style === "original"} onClick={() => { setPlaying(false); setStyle("original"); }}>
               原图
             </ModePill>
-            <ModePill active={style === "hand"} onClick={() => setStyle("hand")}>
+            <ModePill active={style === "hand"} onClick={() => { setPlaying(false); setStyle("hand"); }}>
               ✍️ 手绘
             </ModePill>
           </div>
+          <div className="flex items-center gap-1 bg-slate-800/80 p-1 rounded-lg border border-slate-700">
+            <ModePill active={routeStyle === "road"} onClick={() => handleRouteStyle("road")}>
+              道路
+            </ModePill>
+            <ModePill active={routeStyle === "overview-straight"} onClick={() => handleRouteStyle("overview-straight")}>
+              概览直线
+            </ModePill>
+            <ModePill active={routeStyle === "overview-arc"} onClick={() => handleRouteStyle("overview-arc")}>
+              概览弧线
+            </ModePill>
+          </div>
+          <button
+            onClick={() => (playing ? setPlaying(false) : startPlay())}
+            disabled={!mapData || mapData.legs.length === 0}
+            className="text-xs px-3 py-1.5 rounded-lg border border-emerald-700/60 bg-emerald-800/30 text-emerald-200 hover:bg-emerald-700/40 disabled:opacity-40 transition-colors"
+          >
+            {playing ? "⏹ 停止" : "▶ 播放路线"}
+          </button>
+          <select
+            value={playSpeed}
+            onChange={(e) => setPlaySpeed(Number(e.target.value))}
+            title="播放速度"
+            className="text-xs bg-slate-800 border border-slate-700 rounded-lg px-2 py-1.5 text-slate-300"
+          >
+            <option value={0.5}>0.5x</option>
+            <option value={1}>1x</option>
+            <option value={2}>2x</option>
+          </select>
+          <button
+            onClick={() => setShowModes((v) => !v)}
+            disabled={!mapData || mapData.legs.length === 0}
+            className="text-xs px-3 py-1.5 rounded-lg border border-slate-700 text-slate-300 hover:bg-slate-800 disabled:opacity-40 transition-colors"
+          >
+            ⚙ 行程方式
+          </button>
+          <button
+            onClick={() => setShowHelp(true)}
+            title="操作提示"
+            className="text-xs w-7 h-7 rounded-full border border-slate-600 text-slate-300 hover:bg-slate-700"
+          >
+            ?
+          </button>
           <button
             onClick={loadMapData}
             disabled={mapLoading}
@@ -384,27 +493,105 @@ export default function MapPage() {
               data={mapData}
               provider={provider}
               style={style}
+              routeStyle={routeStyle}
+              transportOverrides={transportOverrides}
               activeStopId={hotspot?.id}
+              playing={playing}
+              playToken={playToken}
+              playSpeed={playSpeed}
               amapKey={amapKey}
               amapSecurityCode={amapSecurityCode}
               onSelect={handleSelectStop}
+              onPlaybackDone={() => setPlaying(false)}
               onError={handleMapError}
             />
+          )}
+
+          {!mapLoading && configLoaded && !mapError && mapData && mapData.stops.length > 0 && showHelp && (
+            <div className="absolute right-3 top-3 z-40 w-[260px] bg-slate-900/95 backdrop-blur border border-slate-600 rounded-xl p-3 text-xs text-slate-300 shadow-xl">
+              <div className="flex items-center justify-between mb-2">
+                <span className="font-semibold text-slate-100">🗺️ 操作提示</span>
+                <button onClick={closeHelp} className="text-slate-400 hover:text-white">✕</button>
+              </div>
+              <div className="space-y-1.5">
+                <div>🖱️ 拖动：平移地图</div>
+                <div>🔍 滚轮 / +−：缩放</div>
+                <div>📍 点击编号站点：查看照片</div>
+                <div>▶ 播放路线：节点会依次出现</div>
+                <div>⚙ 行程方式：逐段改交通方式</div>
+              </div>
+              <button
+                onClick={closeHelp}
+                className="mt-3 w-full py-1 rounded bg-slate-700 hover:bg-slate-600 text-slate-200"
+              >
+                知道了
+              </button>
+            </div>
+          )}
+
+          {showModes && !mapLoading && !mapError && mapData && mapData.legs.length > 0 && (
+            <div className="absolute right-3 bottom-3 z-30 w-[min(420px,calc(100%-1.5rem))] max-h-[55%] overflow-y-auto bg-slate-900/95 backdrop-blur border border-slate-600 rounded-xl shadow-xl">
+              <div className="sticky top-0 bg-slate-900/95 px-3 py-2 border-b border-slate-700/60 flex items-center justify-between">
+                <div>
+                  <div className="text-xs font-semibold text-slate-100">⚙ 行程方式</div>
+                  <div className="text-[10px] text-slate-500 mt-0.5">火车/飞机/船使用虚线示意</div>
+                </div>
+                <button onClick={() => setShowModes(false)} className="text-slate-400 hover:text-white">✕</button>
+              </div>
+              <div className="p-2 space-y-1">
+                {mapData.legs.map((leg) => {
+                  const mode = transportFor(leg);
+                  return (
+                    <div key={legKey(leg)} className="flex items-center gap-2 px-2 py-1.5 rounded hover:bg-slate-800/70">
+                      <span className="w-5 text-[10px] text-slate-500 text-right">{leg.from.replace("s", "")}</span>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[11px] text-slate-300 truncate">
+                          {stopName(leg.from)} → {stopName(leg.to)}
+                        </div>
+                        <div className="text-[10px] text-slate-600">{leg.distance_km} km</div>
+                      </div>
+                      <TransportIcon mode={mode} color="#94a3b8" size={15} />
+                      <select
+                        value={mode}
+                        onChange={(e) => handleTransportChange(leg, e.target.value as TransportMode)}
+                        className="bg-slate-800 border border-slate-600 rounded px-1.5 py-0.5 text-[11px] text-slate-200"
+                      >
+                        {Object.entries(TRANSPORT_LABELS).map(([value, label]) => (
+                          <option key={value} value={value}>{label}</option>
+                        ))}
+                      </select>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="px-3 pb-2 text-[10px] text-amber-300/70">
+                颜色由浅到深表示行进顺序；播放时按当前方式移动。
+              </div>
+            </div>
           )}
 
           {!mapLoading && configLoaded && !mapError && mapData && mapData.stops.length > 0 && (
             <div className="absolute left-3 bottom-3 z-20 bg-slate-900/85 backdrop-blur border border-slate-700/70 rounded-lg px-3 py-2 text-[11px] text-slate-300 space-y-1 pointer-events-none">
               <div className="flex items-center gap-2">
-                <span className="inline-block w-6 h-[3px] rounded bg-blue-500" />
-                驾车路线
+                <span className="inline-block w-8 h-2 rounded" style={{ background: "linear-gradient(90deg,#f6c56b,#b45309,#5b2c16)" }} />
+                浅 → 深 = 顺序
               </div>
               <div className="flex items-center gap-2">
-                <span className="inline-block w-6 h-[3px] rounded bg-amber-500 opacity-80" />
-                长途/航班
+                <span className="inline-block w-6 h-[3px] rounded bg-slate-300" />
+                实线：道路
               </div>
               <div className="flex items-center gap-2">
-                <span className="inline-block w-6 h-[3px] border-t-2 border-dashed border-amber-600" />
-                路线估算
+                <span className="inline-block w-6 h-[3px] border-t-2 border-dashed border-slate-400" />
+                虚线：示意/估算
+              </div>
+              <div className="flex items-center gap-2 pt-1 border-t border-slate-700/60">
+                <span className="inline-flex gap-1">
+                  <TransportIcon mode="car" color="#cbd5e1" size={13} />
+                  <TransportIcon mode="train" color="#cbd5e1" size={13} />
+                  <TransportIcon mode="plane" color="#cbd5e1" size={13} />
+                  <TransportIcon mode="boat" color="#cbd5e1" size={13} />
+                </span>
+                交通方式
               </div>
             </div>
           )}
