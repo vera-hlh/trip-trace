@@ -219,10 +219,44 @@ function centerOfBounds(bounds: GeoBounds): [number, number] {
   return [(bounds.minLat + bounds.maxLat) / 2, (bounds.minLon + bounds.maxLon) / 2];
 }
 
-function simplifyPath(path: [number, number][], maxPoints = 180): [number, number][] {
-  if (path.length <= maxPoints) return path;
-  const step = (path.length - 1) / (maxPoints - 1);
-  return Array.from({ length: maxPoints }, (_, i) => path[Math.round(i * step)]);
+function haversineMeters(a: [number, number], b: [number, number]): number {
+  const R = 6371000;
+  const p1 = (a[0] * Math.PI) / 180;
+  const p2 = (b[0] * Math.PI) / 180;
+  const dp = ((b[0] - a[0]) * Math.PI) / 180;
+  const dl = ((b[1] - a[1]) * Math.PI) / 180;
+  const h = Math.sin(dp / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+function resamplePath(path: [number, number][], maxPoints = 120): [number, number][] {
+  if (path.length <= 2) return path;
+  const cumulative = [0];
+  for (let i = 1; i < path.length; i++) {
+    cumulative.push(cumulative[i - 1] + haversineMeters(path[i - 1], path[i]));
+  }
+  const total = cumulative[cumulative.length - 1];
+  if (total <= 0) return [path[0], path[path.length - 1]];
+  const count = Math.max(2, maxPoints);
+  const out: [number, number][] = [];
+  let cursor = 0;
+  for (let i = 0; i < count; i++) {
+    const target = (total * i) / (count - 1);
+    while (cursor < path.length - 2 && cumulative[cursor + 1] < target) cursor++;
+    const segLen = cumulative[cursor + 1] - cumulative[cursor];
+    const f = segLen > 0 ? (target - cumulative[cursor]) / segLen : 0;
+    out.push([
+      path[cursor][0] + (path[cursor + 1][0] - path[cursor][0]) * f,
+      path[cursor][1] + (path[cursor + 1][1] - path[cursor][1]) * f,
+    ]);
+  }
+  return out;
+}
+
+function pathLengthKm(path: [number, number][]): number {
+  let meters = 0;
+  for (let i = 1; i < path.length; i++) meters += haversineMeters(path[i - 1], path[i]);
+  return meters / 1000;
 }
 
 function animateCamera(duration: number, apply: (t: number) => void): Promise<void> {
@@ -594,7 +628,8 @@ export function TripMap({
       const path = legPath(leg, from, to, routeStyle, transport);
       return {
         path,
-        animPath: simplifyPath(path, 180),
+        animPath: resamplePath(path, 120),
+        lengthKm: Math.max(leg.distance_km, pathLengthKm(path)),
         transport,
         color: legColor(i, data.legs.length, hand),
         distance: leg.distance_km,
@@ -642,15 +677,16 @@ export function TripMap({
         const from = byId.get(data.legs[i].from)!;
         const legBounds = boundsOfPoints(info.animPath);
         const legZoom = Math.max(7, Math.min(13, zoomForBounds(legBounds, vw, vh, 80)));
-        const isLong = info.distance > 50;
-        const target: [number, number] = isLong
+        // 道路模式全部锁定镜头；概览模式 20km 以内才跟随
+        const lockCamera = routeStyle === "road" || info.distance > 20;
+        const target: [number, number] = lockCamera
           ? centerOfBounds(legBounds)
           : [from.lat, from.lon];
 
-        // 第一段起点先居中；长段再平滑缩到整段视野。
+        // 第一段起点先居中；需要锁定的段再平滑缩到整段视野。
         if (i > 0) {
           await bundle.transitionTo(target[0], target[1], legZoom, 500);
-        } else if (isLong) {
+        } else if (lockCamera) {
           await sleep(250);
           await bundle.transitionTo(target[0], target[1], legZoom, 500);
         }
@@ -662,13 +698,13 @@ export function TripMap({
         bundle.setMoveVisible(true);
         bundle.setMovePosition(...pointAt(info.animPath, 0));
 
-        const duration = 1400 + Math.min(800, Math.log10(Math.max(1, info.distance)) * 260);
+        const duration = 1400 + Math.min(800, Math.log10(Math.max(1, info.lengthKm)) * 260);
         let lastCameraUpdate = 0;
         await animate(duration, (t) => {
           const point = pointAt(info.animPath, t);
           bundle.setMovePosition(...point);
-          // 短段跟随；长段镜头锁定，避免持续拖动地图。
-          if (!isLong) {
+          // 只有概览短段跟随；道路段和概览长段锁定镜头。
+          if (!lockCamera) {
             const now = performance.now();
             if (t >= 1 || now - lastCameraUpdate > 70) {
               bundle.follow(...point);
