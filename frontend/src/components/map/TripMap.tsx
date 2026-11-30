@@ -196,6 +196,9 @@ interface LayerBundle {
   setMoveVisible: (visible: boolean) => void;
   setMoveIcon: (mode: TransportMode, color: string) => void;
   setMovePosition: (lat: number, lon: number) => void;
+  startFollow: (lat: number, lon: number) => void;
+  follow: (lat: number, lon: number) => void;
+  fitAll: () => Promise<void>;
   map: any;
 }
 
@@ -323,6 +326,21 @@ export function TripMap({
           moveMarker.setIcon(L.divIcon({ className: "map-move-icon", html: moveHtml(mode, color, hand) }));
         },
         setMovePosition: (lat, lon) => moveMarker.setLatLng([lat, lon]),
+        startFollow: (lat, lon) => {
+          const followZoom = Math.max(8, Math.min(12, map.getZoom() + 2));
+          map.setView([lat, lon], followZoom, { animate: false });
+        },
+        follow: (lat, lon) => {
+          map.panTo([lat, lon], { animate: false });
+        },
+        fitAll: () => new Promise<void>((resolve) => {
+          map.flyToBounds(L.latLngBounds(data.stops.map((s) => [s.lat, s.lon])), {
+            padding: [60, 60],
+            maxZoom: 12,
+            duration: 1.2,
+          });
+          window.setTimeout(resolve, 1300);
+        }),
       };
       layersRef.current = bundle;
       const bounds = L.latLngBounds(data.stops.map((s) => [s.lat, s.lon]));
@@ -410,6 +428,27 @@ export function TripMap({
             const [lng, glat] = wgsToGcj(lon, lat);
             moveMarker.setPosition([lng, glat]);
           },
+          startFollow: (lat, lon) => {
+            const [lng, glat] = wgsToGcj(lon, lat);
+            const followZoom = Math.max(8, Math.min(12, map.getZoom() + 2));
+            map.setZoomAndCenter(followZoom, [lng, glat], false);
+          },
+          follow: (lat, lon) => {
+            const [lng, glat] = wgsToGcj(lon, lat);
+            map.setCenter([lng, glat]);
+          },
+          fitAll: () => new Promise<void>((resolve) => {
+            const gcj = data.stops.map((s) => wgsToGcj(s.lon, s.lat));
+            const center = [
+              gcj.reduce((sum, p) => sum + p[0], 0) / gcj.length,
+              gcj.reduce((sum, p) => sum + p[1], 0) / gcj.length,
+            ];
+            const zoom = typeof map.getFitZoom === "function"
+              ? map.getFitZoom(overlays)
+              : Math.max(6, map.getZoom() - 1);
+            map.setZoomAndCenter(zoom, center, false, 900);
+            window.setTimeout(resolve, 950);
+          }),
         };
         layersRef.current = bundle;
         map.setFitView(overlays, false, [60, 60, 60, 60], 12);
@@ -476,26 +515,35 @@ export function TripMap({
 
     const run = async (bundle: LayerBundle) => {
       bundle.hideAll();
+      const first = data.stops[0];
+      bundle.startFollow(first.lat, first.lon);
       bundle.setStopVisible(0, true);
       for (let i = 0; i < legInfos.length; i++) {
         if (cancelled) return;
         const info = legInfos[i];
+        const from = byId.get(data.legs[i].from)!;
+        bundle.follow(from.lat, from.lon);
         bundle.setMoveIcon(info.transport, info.color);
         bundle.setMoveVisible(true);
         bundle.setLineVisible(i, true, 0);
         bundle.setMovePosition(...pointAt(info.path, 0));
         const duration = 900 + Math.min(2200, info.distance * 8);
         await animate(duration, (t) => {
+          const point = pointAt(info.path, t);
           bundle.setLineVisible(i, true, t);
-          bundle.setMovePosition(...pointAt(info.path, t));
+          bundle.setMovePosition(...point);
+          bundle.follow(...point);
         });
         bundle.setMoveVisible(false);
         bundle.setStopVisible(i + 1, true);
         await sleep(180);
       }
       if (!cancelled) {
-        bundle.showAll();
-        doneRef.current();
+        await bundle.fitAll();
+        if (!cancelled) {
+          bundle.showAll();
+          doneRef.current();
+        }
       }
     };
     const startWhenReady = () => {
