@@ -179,6 +179,70 @@ function legColor(index: number, total: number, hand: boolean): string {
   return mixColor(hand ? "#8b5e3c" : "#b45309", hand ? "#4a2f23" : "#5b2c16", (t - 0.5) * 2);
 }
 
+interface GeoBounds {
+  minLat: number;
+  maxLat: number;
+  minLon: number;
+  maxLon: number;
+}
+
+function boundsOfPoints(points: [number, number][]): GeoBounds {
+  const lats = points.map((p) => p[0]);
+  const lons = points.map((p) => p[1]);
+  return {
+    minLat: Math.min(...lats),
+    maxLat: Math.max(...lats),
+    minLon: Math.min(...lons),
+    maxLon: Math.max(...lons),
+  };
+}
+
+function zoomForBounds(bounds: GeoBounds, width: number, height: number, padding = 60): number {
+  const usableW = Math.max(80, width - padding * 2);
+  const usableH = Math.max(80, height - padding * 2);
+  for (let z = 19; z >= 1; z--) {
+    const scale = 256 * 2 ** z;
+    const x1 = ((bounds.minLon + 180) / 360) * scale;
+    const x2 = ((bounds.maxLon + 180) / 360) * scale;
+    const y = (lat: number) => {
+      const s = Math.sin((lat * Math.PI) / 180);
+      return (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * scale;
+    };
+    const y1 = y(bounds.maxLat);
+    const y2 = y(bounds.minLat);
+    if (Math.abs(x2 - x1) <= usableW && Math.abs(y2 - y1) <= usableH) return z;
+  }
+  return 1;
+}
+
+function centerOfBounds(bounds: GeoBounds): [number, number] {
+  return [(bounds.minLat + bounds.maxLat) / 2, (bounds.minLon + bounds.maxLon) / 2];
+}
+
+function simplifyPath(path: [number, number][], maxPoints = 180): [number, number][] {
+  if (path.length <= maxPoints) return path;
+  const step = (path.length - 1) / (maxPoints - 1);
+  return Array.from({ length: maxPoints }, (_, i) => path[Math.round(i * step)]);
+}
+
+function animateCamera(duration: number, apply: (t: number) => void): Promise<void> {
+  return new Promise((resolve) => {
+    const start = performance.now();
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - start) / duration);
+      apply(t);
+      if (t < 1) requestAnimationFrame(tick);
+      else resolve();
+    };
+    requestAnimationFrame(tick);
+  });
+}
+
+function mapSize(map: any): [number, number] {
+  const size = map?.getSize?.();
+  return [size?.x ?? size?.width ?? 900, size?.y ?? size?.height ?? 600];
+}
+
 function stopHtml(stop: MapStop, index: number, hand: boolean, active: boolean, color: string): string {
   const cls = `map-stop-pin ${hand ? "is-hand" : ""} ${active ? "is-active" : ""}`;
   return `<div class="${cls}" title="${stop.name}"><span class="map-stop-num" style="background:${color}">${index + 1}</span><span class="map-stop-label">${stop.name}</span></div>`;
@@ -191,12 +255,12 @@ function moveHtml(mode: TransportMode, color: string, hand: boolean): string {
 interface LayerBundle {
   hideAll: () => void;
   showAll: () => void;
-  setLineVisible: (i: number, visible: boolean, fraction?: number) => void;
+  setLineVisible: (i: number, visible: boolean, fraction?: number, points?: [number, number][]) => void;
   setStopVisible: (i: number, visible: boolean) => void;
   setMoveVisible: (visible: boolean) => void;
   setMoveIcon: (mode: TransportMode, color: string) => void;
   setMovePosition: (lat: number, lon: number) => void;
-  startFollow: (lat: number, lon: number) => void;
+  startFollow: (lat: number, lon: number, zoom?: number) => void;
   follow: (lat: number, lon: number) => void;
   fitAll: () => Promise<void>;
   map: any;
@@ -281,6 +345,10 @@ export function TripMap({
           lineJoin: "round",
         }).addTo(map)
       );
+      const allBounds = boundsOfPoints([
+        ...data.stops.map((s) => [s.lat, s.lon] as [number, number]),
+        ...legInfos.flatMap((info) => info.path),
+      ]);
       const stopMarkers = data.stops.map((stop, index) => {
         const marker = L.marker([stop.lat, stop.lon], {
           icon: L.divIcon({
@@ -312,10 +380,10 @@ export function TripMap({
           stopMarkers.forEach((m) => m.setOpacity(1));
           moveMarker.setOpacity(0);
         },
-        setLineVisible: (i, visible, fraction = 1) => {
+        setLineVisible: (i, visible, fraction = 1, points) => {
           const line = lineLayers[i];
           if (!visible) { line.setStyle({ opacity: 0 }); return; }
-          const path = legInfos[i].path;
+          const path = points ?? legInfos[i].path;
           const count = Math.max(2, Math.ceil(path.length * Math.min(1, Math.max(0, fraction))));
           line.setLatLngs(path.slice(0, count));
           line.setStyle({ opacity: 0.9 });
@@ -326,21 +394,30 @@ export function TripMap({
           moveMarker.setIcon(L.divIcon({ className: "map-move-icon", html: moveHtml(mode, color, hand) }));
         },
         setMovePosition: (lat, lon) => moveMarker.setLatLng([lat, lon]),
-        startFollow: (lat, lon) => {
-          const followZoom = Math.max(8, Math.min(12, map.getZoom() + 2));
+        startFollow: (lat, lon, zoom) => {
+          const followZoom = zoom ?? Math.max(8, Math.min(12, map.getZoom() + 2));
           map.setView([lat, lon], followZoom, { animate: false });
         },
         follow: (lat, lon) => {
           map.panTo([lat, lon], { animate: false });
         },
-        fitAll: () => new Promise<void>((resolve) => {
-          map.flyToBounds(L.latLngBounds(data.stops.map((s) => [s.lat, s.lon])), {
-            padding: [60, 60],
-            maxZoom: 12,
-            duration: 1.2,
+        fitAll: () => {
+          const [w, h] = mapSize(map);
+          const targetZoom = zoomForBounds(allBounds, w, h, 60);
+          const [targetLat, targetLon] = centerOfBounds(allBounds);
+          const startCenter = map.getCenter();
+          const startZoom = map.getZoom();
+          return animateCamera(1000, (t) => {
+            map.setView(
+              [
+                startCenter.lat + (targetLat - startCenter.lat) * t,
+                startCenter.lng + (targetLon - startCenter.lng) * t,
+              ],
+              startZoom + (targetZoom - startZoom) * t,
+              { animate: false }
+            );
           });
-          window.setTimeout(resolve, 1300);
-        }),
+        },
       };
       layersRef.current = bundle;
       const bounds = L.latLngBounds(data.stops.map((s) => [s.lat, s.lon]));
@@ -363,6 +440,10 @@ export function TripMap({
           resizeEnable: true,
         });
         mapRef.current = map;
+        const allBounds = boundsOfPoints([
+          ...data.stops.map((s) => [s.lat, s.lon] as [number, number]),
+          ...legInfos.flatMap((info) => info.path),
+        ]);
         const lineLayers = legInfos.map((info) => {
           const line = new AMap.Polyline({
             path: info.path.map(([lat, lon]) => wgsToGcj(lon, lat)),
@@ -413,10 +494,10 @@ export function TripMap({
             stopMarkers.forEach((m) => m.show());
             moveMarker.hide();
           },
-          setLineVisible: (i, visible, fraction = 1) => {
+          setLineVisible: (i, visible, fraction = 1, points) => {
             const line = lineLayers[i];
             if (!visible) { line.hide(); return; }
-            const path = legInfos[i].path;
+            const path = points ?? legInfos[i].path;
             const count = Math.max(2, Math.ceil(path.length * Math.min(1, Math.max(0, fraction))));
             line.setPath(path.slice(0, count).map(([lat, lon]) => wgsToGcj(lon, lat)));
             line.show();
@@ -428,27 +509,33 @@ export function TripMap({
             const [lng, glat] = wgsToGcj(lon, lat);
             moveMarker.setPosition([lng, glat]);
           },
-          startFollow: (lat, lon) => {
+          startFollow: (lat, lon, zoom) => {
             const [lng, glat] = wgsToGcj(lon, lat);
-            const followZoom = Math.max(8, Math.min(12, map.getZoom() + 2));
-            map.setZoomAndCenter(followZoom, [lng, glat], false);
+            const followZoom = zoom ?? Math.max(8, Math.min(12, map.getZoom() + 2));
+            map.setZoomAndCenter(followZoom, [lng, glat], true);
           },
           follow: (lat, lon) => {
             const [lng, glat] = wgsToGcj(lon, lat);
             map.setCenter([lng, glat]);
           },
-          fitAll: () => new Promise<void>((resolve) => {
-            const gcj = data.stops.map((s) => wgsToGcj(s.lon, s.lat));
-            const center = [
-              gcj.reduce((sum, p) => sum + p[0], 0) / gcj.length,
-              gcj.reduce((sum, p) => sum + p[1], 0) / gcj.length,
-            ];
-            const zoom = typeof map.getFitZoom === "function"
-              ? map.getFitZoom(overlays)
-              : Math.max(6, map.getZoom() - 1);
-            map.setZoomAndCenter(zoom, center, false, 900);
-            window.setTimeout(resolve, 950);
-          }),
+          fitAll: () => {
+            const [w, h] = mapSize(map);
+            const targetZoom = zoomForBounds(allBounds, w, h, 60);
+            const [targetLat, targetLon] = centerOfBounds(allBounds);
+            const [targetLng, targetGLat] = wgsToGcj(targetLon, targetLat);
+            const start = map.getCenter();
+            const startZoom = map.getZoom();
+            return animateCamera(900, (t) => {
+              map.setZoomAndCenter(
+                startZoom + (targetZoom - startZoom) * t,
+                [
+                  start.lng + (targetLng - start.lng) * t,
+                  start.lat + (targetGLat - start.lat) * t,
+                ],
+                true
+              );
+            });
+          },
         };
         layersRef.current = bundle;
         map.setFitView(overlays, false, [60, 60, 60, 60], 12);
@@ -480,8 +567,10 @@ export function TripMap({
       const from = byId.get(leg.from)!;
       const to = byId.get(leg.to)!;
       const transport = transportOf(leg, transportOverrides);
+      const path = legPath(leg, from, to, routeStyle, transport);
       return {
-        path: legPath(leg, from, to, routeStyle, transport),
+        path,
+        animPath: simplifyPath(path, 180),
         transport,
         color: legColor(i, data.legs.length, hand),
         distance: leg.distance_km,
@@ -516,21 +605,30 @@ export function TripMap({
     const run = async (bundle: LayerBundle) => {
       bundle.hideAll();
       const first = data.stops[0];
-      bundle.startFollow(first.lat, first.lon);
+      const [vw, vh] = mapSize(bundle.map);
+      const firstZoom = Math.max(7, Math.min(13, zoomForBounds(boundsOfPoints(legInfos[0]?.animPath ?? [[first.lat, first.lon]]), vw, vh, 80)));
+      bundle.startFollow(first.lat, first.lon, firstZoom);
       bundle.setStopVisible(0, true);
       for (let i = 0; i < legInfos.length; i++) {
         if (cancelled) return;
         const info = legInfos[i];
         const from = byId.get(data.legs[i].from)!;
-        bundle.follow(from.lat, from.lon);
+        const legBounds = boundsOfPoints(info.animPath);
+        const legZoom = Math.max(7, Math.min(13, zoomForBounds(legBounds, vw, vh, 80)));
+        bundle.startFollow(from.lat, from.lon, legZoom);
         bundle.setMoveIcon(info.transport, info.color);
         bundle.setMoveVisible(true);
-        bundle.setLineVisible(i, true, 0);
-        bundle.setMovePosition(...pointAt(info.path, 0));
-        const duration = 900 + Math.min(2200, info.distance * 8);
+        bundle.setLineVisible(i, true, 0, info.animPath);
+        bundle.setMovePosition(...pointAt(info.animPath, 0));
+        // 短途略短、长途略长，但总时长控制在同一量级
+        const duration = 1400 + Math.min(800, Math.log10(Math.max(1, info.distance)) * 260);
+        let lastPaint = 0;
         await animate(duration, (t) => {
-          const point = pointAt(info.path, t);
-          bundle.setLineVisible(i, true, t);
+          const now = performance.now();
+          if (t < 1 && now - lastPaint < 32) return;
+          lastPaint = now;
+          const point = pointAt(info.animPath, t);
+          bundle.setLineVisible(i, true, t, info.animPath);
           bundle.setMovePosition(...point);
           bundle.follow(...point);
         });
