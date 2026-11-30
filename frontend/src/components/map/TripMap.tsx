@@ -261,6 +261,7 @@ interface LayerBundle {
   setMoveIcon: (mode: TransportMode, color: string) => void;
   setMovePosition: (lat: number, lon: number) => void;
   startFollow: (lat: number, lon: number, zoom?: number) => void;
+  transitionTo: (lat: number, lon: number, zoom: number, duration?: number) => Promise<void>;
   follow: (lat: number, lon: number) => void;
   fitAll: () => Promise<void>;
   map: any;
@@ -398,6 +399,17 @@ export function TripMap({
           const followZoom = zoom ?? Math.max(8, Math.min(12, map.getZoom() + 2));
           map.setView([lat, lon], followZoom, { animate: false });
         },
+        transitionTo: (lat, lon, zoom, duration = 500) => {
+          const c = map.getCenter();
+          const z = map.getZoom();
+          return animateCamera(duration, (t) => {
+            map.setView(
+              [c.lat + (lat - c.lat) * t, c.lng + (lon - c.lng) * t],
+              z + (zoom - z) * t,
+              { animate: false }
+            );
+          });
+        },
         follow: (lat, lon) => {
           map.panTo([lat, lon], { animate: false });
         },
@@ -514,6 +526,18 @@ export function TripMap({
             const followZoom = zoom ?? Math.max(8, Math.min(12, map.getZoom() + 2));
             map.setZoomAndCenter(followZoom, [lng, glat], true);
           },
+          transitionTo: (lat, lon, zoom, duration = 500) => {
+            const [lng, glat] = wgsToGcj(lon, lat);
+            const c = map.getCenter();
+            const z = map.getZoom();
+            return animateCamera(duration, (t) => {
+              map.setZoomAndCenter(
+                z + (zoom - z) * t,
+                [c.lng + (lng - c.lng) * t, c.lat + (glat - c.lat) * t],
+                true
+              );
+            });
+          },
           follow: (lat, lon) => {
             const [lng, glat] = wgsToGcj(lon, lat);
             map.setCenter([lng, glat]);
@@ -606,36 +630,57 @@ export function TripMap({
       bundle.hideAll();
       const first = data.stops[0];
       const [vw, vh] = mapSize(bundle.map);
-      const firstZoom = Math.max(7, Math.min(13, zoomForBounds(boundsOfPoints(legInfos[0]?.animPath ?? [[first.lat, first.lon]]), vw, vh, 80)));
+      const firstInfo = legInfos[0];
+      const firstBounds = boundsOfPoints(firstInfo?.animPath ?? [[first.lat, first.lon]]);
+      const firstZoom = Math.max(7, Math.min(13, zoomForBounds(firstBounds, vw, vh, 80)));
       bundle.startFollow(first.lat, first.lon, firstZoom);
       bundle.setStopVisible(0, true);
+
       for (let i = 0; i < legInfos.length; i++) {
         if (cancelled) return;
         const info = legInfos[i];
         const from = byId.get(data.legs[i].from)!;
         const legBounds = boundsOfPoints(info.animPath);
         const legZoom = Math.max(7, Math.min(13, zoomForBounds(legBounds, vw, vh, 80)));
-        bundle.startFollow(from.lat, from.lon, legZoom);
+        const isLong = info.distance > 50;
+        const target: [number, number] = isLong
+          ? centerOfBounds(legBounds)
+          : [from.lat, from.lon];
+
+        // 第一段起点先居中；长段再平滑缩到整段视野。
+        if (i > 0) {
+          await bundle.transitionTo(target[0], target[1], legZoom, 500);
+        } else if (isLong) {
+          await sleep(250);
+          await bundle.transitionTo(target[0], target[1], legZoom, 500);
+        }
+        if (cancelled) return;
+
+        // 路线整段直接显示（不逐帧重画），只让交通图标移动。
+        bundle.setLineVisible(i, true, 1);
         bundle.setMoveIcon(info.transport, info.color);
         bundle.setMoveVisible(true);
-        bundle.setLineVisible(i, true, 0, info.animPath);
         bundle.setMovePosition(...pointAt(info.animPath, 0));
-        // 短途略短、长途略长，但总时长控制在同一量级
+
         const duration = 1400 + Math.min(800, Math.log10(Math.max(1, info.distance)) * 260);
-        let lastPaint = 0;
+        let lastCameraUpdate = 0;
         await animate(duration, (t) => {
-          const now = performance.now();
-          if (t < 1 && now - lastPaint < 32) return;
-          lastPaint = now;
           const point = pointAt(info.animPath, t);
-          bundle.setLineVisible(i, true, t, info.animPath);
           bundle.setMovePosition(...point);
-          bundle.follow(...point);
+          // 短段跟随；长段镜头锁定，避免持续拖动地图。
+          if (!isLong) {
+            const now = performance.now();
+            if (t >= 1 || now - lastCameraUpdate > 70) {
+              bundle.follow(...point);
+              lastCameraUpdate = now;
+            }
+          }
         });
         bundle.setMoveVisible(false);
         bundle.setStopVisible(i + 1, true);
         await sleep(180);
       }
+
       if (!cancelled) {
         await bundle.fitAll();
         if (!cancelled) {
