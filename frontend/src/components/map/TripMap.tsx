@@ -297,6 +297,7 @@ interface LayerBundle {
   startFollow: (lat: number, lon: number, zoom?: number) => void;
   transitionTo: (lat: number, lon: number, zoom: number, duration?: number) => Promise<void>;
   follow: (lat: number, lon: number) => void;
+  waitForTiles: (timeout?: number) => Promise<void>;
   fitAll: () => Promise<void>;
   map: any;
 }
@@ -365,7 +366,7 @@ export function TripMap({
     if (provider === "osm") {
       const map = L.map(el, { zoomControl: true, attributionControl: true });
       mapRef.current = map;
-      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      const tileLayer = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
         maxZoom: 19,
         attribution: "© OpenStreetMap contributors",
       }).addTo(map);
@@ -447,6 +448,16 @@ export function TripMap({
         follow: (lat, lon) => {
           map.panTo([lat, lon], { animate: false });
         },
+        waitForTiles: (timeout = 2200) => new Promise<void>((resolve) => {
+          let done = false;
+          const finish = () => { if (!done) { done = true; resolve(); } };
+          if (typeof (tileLayer as any).isLoading === "function" && !(tileLayer as any).isLoading()) {
+            finish();
+            return;
+          }
+          tileLayer.once("load", finish);
+          window.setTimeout(finish, timeout);
+        }),
         fitAll: () => {
           const [w, h] = mapSize(map);
           const targetZoom = zoomForBounds(allBounds, w, h, 60);
@@ -486,6 +497,10 @@ export function TripMap({
           resizeEnable: true,
         });
         mapRef.current = map;
+        let mapReady = false;
+        map.on("complete", () => { mapReady = true; });
+        map.on("mapmove", () => { mapReady = false; });
+        map.on("zoomend", () => { mapReady = false; });
         const allBounds = boundsOfPoints([
           ...data.stops.map((s) => [s.lat, s.lon] as [number, number]),
           ...legInfos.flatMap((info) => info.path),
@@ -576,6 +591,13 @@ export function TripMap({
             const [lng, glat] = wgsToGcj(lon, lat);
             map.setCenter([lng, glat]);
           },
+          waitForTiles: (timeout = 2200) => new Promise<void>((resolve) => {
+            if (mapReady) { resolve(); return; }
+            let done = false;
+            const finish = () => { if (!done) { done = true; resolve(); } };
+            map.once("complete", finish);
+            window.setTimeout(finish, timeout);
+          }),
           fitAll: () => {
             const [w, h] = mapSize(map);
             const targetZoom = zoomForBounds(allBounds, w, h, 60);
@@ -691,6 +713,9 @@ export function TripMap({
           await bundle.transitionTo(target[0], target[1], legZoom, 500);
         }
         if (cancelled) return;
+        // 等当前视口的底图瓦片加载完成，再开始移动
+        await bundle.waitForTiles(2200);
+        if (cancelled) return;
 
         // 路线整段直接显示（不逐帧重画），只让交通图标移动。
         bundle.setLineVisible(i, true, 1);
@@ -698,7 +723,7 @@ export function TripMap({
         bundle.setMoveVisible(true);
         bundle.setMovePosition(...pointAt(info.animPath, 0));
 
-        const duration = 1400 + Math.min(800, Math.log10(Math.max(1, info.lengthKm)) * 260);
+        const duration = 1500 + Math.min(1200, Math.log10(Math.max(1, info.lengthKm)) * 450);
         let lastCameraUpdate = 0;
         await animate(duration, (t) => {
           const point = pointAt(info.animPath, t);
