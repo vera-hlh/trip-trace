@@ -207,6 +207,7 @@ export default function MapPage() {
   const [transportOverrides, setTransportOverrides] = useState<Record<string, TransportMode>>({});
   const [transportLoadedKey, setTransportLoadedKey] = useState("");
   const [playing, setPlaying] = useState(false);
+  const [playMode, setPlayMode] = useState<"standard" | "flash">("standard");
   const [playToken, setPlayToken] = useState(0);
   const [playSpeed, setPlaySpeed] = useState(1);
   const [showHelp, setShowHelp] = useState(true);
@@ -391,6 +392,20 @@ export default function MapPage() {
               概览弧线
             </ModePill>
           </div>
+          <div className="flex items-center gap-1 bg-slate-800/80 p-1 rounded-lg border border-slate-700">
+            <ModePill
+              active={playMode === "standard"}
+              onClick={() => { setPlaying(false); setPlayMode("standard"); }}
+            >
+              标准移动
+            </ModePill>
+            <ModePill
+              active={playMode === "flash"}
+              onClick={() => { setPlaying(false); setPlayMode("flash"); }}
+            >
+              点闪+连线
+            </ModePill>
+          </div>
           <button
             onClick={() => (playing ? setPlaying(false) : startPlay())}
             disabled={!mapData || mapData.legs.length === 0}
@@ -497,6 +512,7 @@ export default function MapPage() {
               transportOverrides={transportOverrides}
               activeStopId={hotspot?.id}
               playing={playing}
+              playMode={playMode}
               playToken={playToken}
               playSpeed={playSpeed}
               amapKey={amapKey}
@@ -517,7 +533,7 @@ export default function MapPage() {
                 <div>🖱️ 拖动：平移地图</div>
                 <div>🔍 滚轮 / +−：缩放</div>
                 <div>📍 点击编号站点：查看照片</div>
-                <div>▶ 播放路线：节点会依次出现</div>
+                <div>▶ 播放路线：标准移动 / 点闪+连线</div>
                 <div>⚙ 行程方式：逐段改交通方式</div>
               </div>
               <button

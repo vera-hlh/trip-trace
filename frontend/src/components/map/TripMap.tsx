@@ -291,6 +291,8 @@ interface LayerBundle {
   showAll: () => void;
   setLineVisible: (i: number, visible: boolean, fraction?: number, points?: [number, number][]) => void;
   setStopVisible: (i: number, visible: boolean) => void;
+  setStopOpacity: (i: number, opacity: number) => void;
+  setLineOpacity: (i: number, opacity: number) => void;
   setMoveVisible: (visible: boolean) => void;
   setMoveIcon: (mode: TransportMode, color: string) => void;
   setMovePosition: (lat: number, lon: number) => void;
@@ -310,6 +312,7 @@ export function TripMap({
   transportOverrides,
   activeStopId,
   playing,
+  playMode,
   playToken,
   playSpeed,
   amapKey,
@@ -325,6 +328,7 @@ export function TripMap({
   transportOverrides: Record<string, TransportMode>;
   activeStopId?: string | null;
   playing: boolean;
+  playMode: "standard" | "flash";
   playToken: number;
   playSpeed: number;
   amapKey: string;
@@ -425,6 +429,8 @@ export function TripMap({
           line.setStyle({ opacity: 0.9 });
         },
         setStopVisible: (i, visible) => stopMarkers[i]?.setOpacity(visible ? 1 : 0),
+        setStopOpacity: (i, opacity) => stopMarkers[i]?.setOpacity(opacity),
+        setLineOpacity: (i, opacity) => lineLayers[i]?.setStyle({ opacity }),
         setMoveVisible: (visible) => moveMarker.setOpacity(visible ? 1 : 0),
         setMoveIcon: (mode, color) => {
           moveMarker.setIcon(L.divIcon({ className: "map-move-icon", html: moveHtml(mode, color, hand) }));
@@ -564,6 +570,19 @@ export function TripMap({
             line.show();
           },
           setStopVisible: (i, visible) => { if (stopMarkers[i]) visible ? stopMarkers[i].show() : stopMarkers[i].hide(); },
+          setStopOpacity: (i, opacity) => {
+            const marker = stopMarkers[i];
+            if (!marker) return;
+            if (opacity > 0) marker.show();
+            marker.setOpacity?.(opacity);
+            if (!marker.setOpacity) marker.setOptions?.({ opacity });
+          },
+          setLineOpacity: (i, opacity) => {
+            const line = lineLayers[i];
+            if (!line) return;
+            if (opacity > 0) line.show();
+            line.setOptions?.({ strokeOpacity: opacity });
+          },
           setMoveVisible: (visible) => { visible ? moveMarker.show() : moveMarker.hide(); },
           setMoveIcon: (mode, color) => moveMarker.setContent(moveHtml(mode, color, hand)),
           setMovePosition: (lat, lon) => {
@@ -635,7 +654,68 @@ export function TripMap({
   }, [data, provider, style, routeStyle, transportOverrides, activeStopId, amapKey, amapSecurityCode, onError]);
 
   useEffect(() => {
-    if (!playing) return;
+    if (!playing || playMode !== "flash") return;
+
+    let cancelled = false;
+    let timer = 0;
+    let retry = 0;
+    const sleep = (ms: number) => new Promise<void>((resolve) => {
+      timer = window.setTimeout(resolve, ms / Math.max(0.5, playSpeed));
+    });
+    const startWhenReady = () => {
+      if (cancelled) return;
+      const bundle = layersRef.current;
+      if (!bundle) {
+        if (retry++ < 25) timer = window.setTimeout(startWhenReady, 200);
+        return;
+      }
+      void run(bundle);
+    };
+    const pulse = async (
+      bundle: LayerBundle,
+      apply: (opacity: number) => void,
+      peak = 1
+    ) => {
+      for (let n = 0; n < 2; n++) {
+        apply(peak);
+        await sleep(300);
+        apply(0);
+        await sleep(220);
+      }
+      apply(peak);
+      await sleep(160);
+    };
+    const run = async (bundle: LayerBundle) => {
+      await bundle.fitAll();
+      await bundle.waitForTiles(2200);
+      if (cancelled) return;
+      bundle.hideAll();
+      await sleep(260);
+
+      for (let i = 0; i < data.stops.length; i++) {
+        if (cancelled) return;
+        await pulse(bundle, (op) => bundle.setStopOpacity(i, op));
+        if (i > 0) {
+          await pulse(bundle, (op) => bundle.setLineOpacity(i - 1, op * 0.9), 0.9);
+          bundle.setLineOpacity(i - 1, 0.9);
+        }
+      }
+      if (cancelled) return;
+      bundle.showAll();
+      doneRef.current();
+    };
+    startWhenReady();
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      const bundle = layersRef.current;
+      try { bundle?.showAll(); } catch { /* noop */ }
+    };
+  }, [playing, playMode, playToken, playSpeed, data, style, routeStyle, transportOverrides]);
+
+  useEffect(() => {
+    if (!playing || playMode !== "standard") return;
 
     let cancelled = false;
     let raf = 0;
@@ -723,7 +803,10 @@ export function TripMap({
         bundle.setMoveVisible(true);
         bundle.setMovePosition(...pointAt(info.animPath, 0));
 
-        const duration = 1500 + Math.min(1200, Math.log10(Math.max(1, info.lengthKm)) * 450);
+        // 2-3 这种短段约 1.7–1.9s；20km 以上锁镜头的段放慢到 3–3.8s
+        const duration = info.lengthKm > 20
+          ? 3000 + Math.min(800, Math.log10(Math.max(1, info.lengthKm)) * 200)
+          : 1500 + Math.min(400, Math.log10(Math.max(1, info.lengthKm)) * 250);
         let lastCameraUpdate = 0;
         await animate(duration, (t) => {
           const point = pointAt(info.animPath, t);
@@ -768,7 +851,7 @@ export function TripMap({
       const bundle = layersRef.current;
       try { bundle?.showAll(); } catch { /* noop */ }
     };
-  }, [playing, playToken, playSpeed, data, style, routeStyle, transportOverrides]);
+  }, [playing, playMode, playToken, playSpeed, data, style, routeStyle, transportOverrides]);
 
   return (
     <div className={`trip-map ${style === "hand" ? "map-hand" : ""}`}>
