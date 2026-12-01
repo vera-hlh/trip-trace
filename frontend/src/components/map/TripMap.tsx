@@ -525,11 +525,14 @@ export function TripMap({
           line.setMap(map);
           return line;
         });
+        const stopContents = data.stops.map((stop, index) =>
+          stopHtml(stop, index, hand, stop.id === activeStopId, stopColors[index])
+        );
         const stopMarkers = data.stops.map((stop, index) => {
           const [lng, lat] = wgsToGcj(stop.lon, stop.lat);
           const marker = new AMap.Marker({
             position: [lng, lat],
-            content: stopHtml(stop, index, hand, stop.id === activeStopId, stopColors[index]),
+            content: stopContents[index],
             anchor: "center",
             title: stop.name,
             zIndex: 100 + index,
@@ -558,7 +561,7 @@ export function TripMap({
           },
           showAll: () => {
             lineLayers.forEach((l, i) => { l.setPath(legInfos[i].path.map(([lat, lon]) => wgsToGcj(lon, lat))); l.show(); });
-            stopMarkers.forEach((m) => m.show());
+            stopMarkers.forEach((m, i) => { m.setContent(stopContents[i]); m.show(); });
             moveMarker.hide();
           },
           setLineVisible: (i, visible, fraction = 1, points) => {
@@ -574,8 +577,8 @@ export function TripMap({
             const marker = stopMarkers[i];
             if (!marker) return;
             if (opacity > 0) marker.show();
-            marker.setOpacity?.(opacity);
-            if (!marker.setOpacity) marker.setOptions?.({ opacity });
+            // 高德 Marker 的 setOpacity 在部分版本不生效，直接用内容透明度
+            marker.setContent(`<div style="opacity:${opacity}">${stopContents[i]}</div>`);
           },
           setLineOpacity: (i, opacity) => {
             const line = lineLayers[i];
@@ -685,21 +688,48 @@ export function TripMap({
       apply(peak);
       await sleep(160);
     };
+    const byId = new Map(data.stops.map((s) => [s.id, s]));
+    const legs = data.legs.map((leg) => {
+      const from = byId.get(leg.from)!;
+      const to = byId.get(leg.to)!;
+      const transport = transportOf(leg, transportOverrides);
+      return { from, to, path: legPath(leg, from, to, routeStyle, transport) };
+    });
     const run = async (bundle: LayerBundle) => {
-      await bundle.fitAll();
-      await bundle.waitForTiles(2200);
-      if (cancelled) return;
       bundle.hideAll();
-      await sleep(260);
+      await sleep(200);
+      if (cancelled) return;
 
-      for (let i = 0; i < data.stops.length; i++) {
-        if (cancelled) return;
-        await pulse(bundle, (op) => bundle.setStopOpacity(i, op));
-        if (i > 0) {
-          await pulse(bundle, (op) => bundle.setLineOpacity(i - 1, op * 0.9), 0.9);
-          bundle.setLineOpacity(i - 1, 0.9);
-        }
+      if (legs.length === 0) {
+        await pulse(bundle, (op) => bundle.setStopOpacity(0, op));
+        bundle.showAll();
+        doneRef.current();
+        return;
       }
+
+      const [vw, vh] = mapSize(bundle.map);
+      for (let i = 0; i < legs.length; i++) {
+        if (cancelled) return;
+        const leg = legs[i];
+        const bounds = boundsOfPoints(leg.path);
+        const zoom = Math.max(7, Math.min(13, zoomForBounds(bounds, vw, vh, 80)));
+        const [clat, clon] = centerOfBounds(bounds);
+
+        // 每段先缩放到该段，短距离也能看到连线
+        await bundle.transitionTo(clat, clon, zoom, 500);
+        await bundle.waitForTiles(2200);
+        if (cancelled) return;
+
+        if (i === 0) {
+          await pulse(bundle, (op) => bundle.setStopOpacity(0, op));
+        }
+        await pulse(bundle, (op) => bundle.setStopOpacity(i + 1, op));
+        await pulse(bundle, (op) => bundle.setLineOpacity(i, op * 0.9), 0.9);
+        bundle.setLineOpacity(i, 0.9);
+      }
+
+      if (cancelled) return;
+      await bundle.fitAll();
       if (cancelled) return;
       bundle.showAll();
       doneRef.current();
