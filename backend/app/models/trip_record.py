@@ -37,5 +37,6 @@ class TripRecord(Base):
     # 结构：[{"name": str, "location": str, "start_date": str, "end_date": str, "file_count": int}, ...]
     sub_trips_json = Column(Text)
 
-    # 海报图片路径（阶段二填充，阶段一为空）
+    # 海报图片路径（A4 竖版 / 手机分享版）
     poster_path = Column(String)
+    poster_path_phone = Column(String)

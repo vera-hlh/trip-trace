@@ -7,7 +7,10 @@ GET /api/trips/records/recent  - 获取最近N条记录（首页预览用）
 import logging
 import math
 
-from fastapi import APIRouter, Depends, Query
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import FileResponse
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -40,6 +43,7 @@ def _record_to_dict(r: TripRecord) -> dict:
         "big_trip_folder": r.big_trip_folder,
         "created_at": r.created_at,
         "poster_path": r.poster_path,
+        "poster_path_phone": r.poster_path_phone,
     }
 
 
@@ -137,3 +141,51 @@ async def get_trip_record_detail(
     data["sub_trips"] = sub_trips
 
     return {"success": True, "data": data}
+
+
+@router.post("/trips/records/{record_id}/poster")
+async def generate_trip_poster(
+    record_id: int,
+    ratio: str = Query("a4", pattern="^(a4|phone)$"),
+    db: AsyncSession = Depends(get_db),
+):
+    """生成 A4 / 手机分享版海报；重复调用会覆盖。"""
+    result = await db.execute(select(TripRecord).where(TripRecord.id == record_id))
+    record = result.scalar_one_or_none()
+    if not record:
+        raise HTTPException(status_code=404, detail="记录不存在")
+
+    from app.services.poster_service import generate_poster
+    try:
+        path = await generate_poster(record, db, ratio)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        logger.exception("生成海报失败 record=%s ratio=%s", record_id, ratio)
+        raise HTTPException(status_code=500, detail=f"生成海报失败: {exc}")
+
+    return {
+        "success": True,
+        "data": {
+            "record_id": record_id,
+            "ratio": ratio,
+            "path": path,
+            "url": f"/api/trips/records/{record_id}/poster/file?ratio={ratio}&v={record.poster_path or record.poster_path_phone or ''}",
+        },
+    }
+
+
+@router.get("/trips/records/{record_id}/poster/file")
+async def get_trip_poster(
+    record_id: int,
+    ratio: str = Query("a4", pattern="^(a4|phone)$"),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(select(TripRecord).where(TripRecord.id == record_id))
+    record = result.scalar_one_or_none()
+    if not record:
+        raise HTTPException(status_code=404, detail="记录不存在")
+    path = record.poster_path if ratio == "a4" else record.poster_path_phone
+    if not path or not Path(path).exists():
+        raise HTTPException(status_code=404, detail="海报尚未生成")
+    return FileResponse(path, media_type="image/jpeg", filename=Path(path).name)
