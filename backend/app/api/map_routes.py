@@ -247,6 +247,14 @@ async def get_map_data(
         lon = sum(f.longitude for f in group) / count
         times = sorted(t for t in (_parse_dt(f.datetime_original) for f in group) if t)
         first = group[0]
+        cover = next(
+            (
+                (f.current_path or f.original_path)
+                for f in group
+                if f.file_type == "photo" and (f.current_path or f.original_path)
+            ),
+            "",
+        )
         stops.append({
             "id": f"s{idx}",
             "name": label,
@@ -257,6 +265,7 @@ async def get_map_data(
             "lat": lat,
             "lon": lon,
             "count": count,
+            "cover_path": cover,
             "start_date": times[0].isoformat(timespec="seconds") if times else None,
             "end_date": times[-1].isoformat(timespec="seconds") if times else None,
         })

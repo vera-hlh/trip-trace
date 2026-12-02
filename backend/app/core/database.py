@@ -83,7 +83,6 @@ async def _run_migrations() -> None:
         ("geocode_cache", "area_confidence", "FLOAT"),
         ("geocode_cache", "area_candidates_json", "TEXT"),
         ("plan_trips", "area_name", "VARCHAR"),
-        ("trip_records", "poster_path_phone", "VARCHAR"),
     ]
 
     async with AsyncSessionLocal() as session:

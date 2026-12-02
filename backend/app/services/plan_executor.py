@@ -335,7 +335,6 @@ async def run_plan(
             big_trip_folder=big.folder_name,
             created_at=plan.created_at or now.isoformat(timespec="seconds"),
             sub_trips_json=json.dumps(sub_payload, ensure_ascii=False),
-            poster_path=None,
         ))
 
     await db.commit()

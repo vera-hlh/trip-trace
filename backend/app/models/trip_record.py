@@ -2,7 +2,7 @@
 我的旅迹：已归档大行程记录模型
 
 每条记录对应归档执行时生成的一个"大行程"（BigTrip），
-用于"我的旅迹"列表展示、排序、分页，以及后续生成海报。
+用于"我的旅迹"列表展示、排序、分页与行程详情。
 
 与 ArchiveLog 的区别：
   - ArchiveLog：一次归档"执行"的技术统计日志（可能同时产生多个大行程）
@@ -33,10 +33,7 @@ class TripRecord(Base):
     # 生成时间（记录创建时间，用于"生成时间"排序）
     created_at = Column(String, nullable=False)           # ISO8601
 
-    # 子行程详情（JSON字符串），供阶段二生成海报时使用，避免归档后DB数据被清空无法回溯
+    # 子行程详情（JSON字符串），供行程详情页使用，避免归档后 DB 数据被清空无法回溯
     # 结构：[{"name": str, "location": str, "start_date": str, "end_date": str, "file_count": int}, ...]
     sub_trips_json = Column(Text)
 
-    # 海报图片路径（A4 竖版 / 手机分享版）
-    poster_path = Column(String)
-    poster_path_phone = Column(String)

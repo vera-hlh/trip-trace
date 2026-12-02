@@ -111,3 +111,61 @@ body {
   box-shadow: 2px 3px 0 rgba(90, 65, 45, 0.35);
 }
 .amap-marker .map-move-pin { transform: none; }
+
+
+/* 地图站点缩略图 + 照片数 */
+.map-stop-thumb-wrap {
+  position: relative;
+  width: 42px;
+  height: 42px;
+  flex-shrink: 0;
+}
+.map-stop-thumb {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 3px solid #fff;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.4);
+  background: #e2e8f0;
+}
+.map-stop-count {
+  position: absolute;
+  right: -7px;
+  bottom: -4px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 9px;
+  background: #1e293b;
+  color: #fff;
+  border: 1.5px solid #fff;
+  font-size: 10px;
+  line-height: 15px;
+  text-align: center;
+  font-weight: 700;
+  box-sizing: border-box;
+}
+.map-stop-index {
+  position: absolute;
+  left: -5px;
+  top: -5px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #b45309;
+  color: #fff;
+  border: 1.5px solid #fff;
+  font-size: 10px;
+  line-height: 15px;
+  text-align: center;
+  font-weight: 700;
+  box-sizing: border-box;
+}
+.map-stop-pin.is-hand .map-stop-thumb {
+  border-color: #f5e8ce;
+  border-radius: 46% 54% 52% 48%;
+}
+.map-stop-pin.is-hand .map-stop-index {
+  background: #8b5e3c;
+}

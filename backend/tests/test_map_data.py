@@ -56,6 +56,7 @@ def test_map_data_groups_areas_and_route(tmp_path, monkeypatch):
             assert [s["name"] for s in data["stops"]] == [
                 "三峡大坝旅游区", "清江画廊旅游度假区", "三峡人家风景区"
             ]
+            assert all(s["cover_path"].endswith(".jpg") for s in data["stops"])
             assert len(data["legs"]) == 2
             assert all(leg["mode"] == "drive" for leg in data["legs"])
             assert all(leg["transport"] == "car" for leg in data["legs"])

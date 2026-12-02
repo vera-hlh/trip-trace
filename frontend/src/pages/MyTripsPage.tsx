@@ -1,14 +1,14 @@
 /**
  * MyTripsPage.tsx
- * 我的旅迹：已归档大行程记录列表 + 海报预览
+ * 我的旅迹：已归档大行程记录列表 + 行程详情
  *
  * 布局：左宽右窄两列
  *   左（约60%）：记录列表（每页6条）+ 两侧垂直翻页箭头 + 底部页码 + 排序切换
- *   右（约40%）：选中记录的海报预览区（阶段一为占位，阶段二接入真实海报图）
+ *   右（约40%）：选中记录的行程详情
  */
 import { useEffect, useState, useCallback } from "react";
 import { useAppStore } from "@/store/appStore";
-import { apiGet, apiPost, backendUrl } from "@/api/backend";
+import { apiGet } from "@/api/backend";
 import clsx from "clsx";
 
 const PAGE_SIZE = 6;
@@ -26,8 +26,6 @@ interface TripRecord {
   output_folder: string;
   big_trip_folder: string;
   created_at: string;
-  poster_path: string | null;
-  poster_path_phone: string | null;
 }
 
 interface SubTripDetail {
@@ -144,32 +142,17 @@ function RecordItem({
   );
 }
 
-// ── 海报预览区 ───────────────────────────────────────────────
+// ── 行程详情 ─────────────────────────────────────────────────
 
-function PosterPreview({ record }: { record: TripRecord | null }) {
+function TripDetailPanel({ record }: { record: TripRecord | null }) {
   const [detail, setDetail] = useState<{ sub_trips: SubTripDetail[] } | null>(null);
   const [loading, setLoading] = useState(false);
-  const [ratio, setRatio] = useState<"a4" | "phone">("a4");
-  const [paths, setPaths] = useState<{ a4: string | null; phone: string | null }>({
-    a4: null,
-    phone: null,
-  });
-  const [generating, setGenerating] = useState(false);
-  const [posterError, setPosterError] = useState("");
-
   useEffect(() => {
     if (!record) {
       setDetail(null);
-      setPaths({ a4: null, phone: null });
       return;
     }
     setDetail(null);
-    setRatio("a4");
-    setPaths({
-      a4: record.poster_path || null,
-      phone: record.poster_path_phone || null,
-    });
-    setPosterError("");
     setLoading(true);
     apiGet<{ success: boolean; data: { sub_trips: SubTripDetail[] } }>(
       `/api/trips/records/${record.id}`
@@ -179,113 +162,28 @@ function PosterPreview({ record }: { record: TripRecord | null }) {
       })
       .catch(() => {})
       .finally(() => setLoading(false));
-  }, [record?.id, record?.poster_path, record?.poster_path_phone]);
+  }, [record?.id]);
 
   if (!record) {
     return (
       <div className="h-full flex flex-col items-center justify-center text-slate-500 p-8">
         <div className="text-5xl mb-3 opacity-30">🗺️</div>
         <div className="text-sm">从左侧选择一条记录</div>
-        <div className="text-xs mt-1 opacity-60">查看该行程的海报预览</div>
+        <div className="text-xs mt-1 opacity-60">查看该行程详情</div>
       </div>
     );
   }
-
-  const posterPath = paths[ratio];
-
-  const generate = async () => {
-    setGenerating(true);
-    setPosterError("");
-    try {
-      const json = await apiPost<any>(`/api/trips/records/${record.id}/poster?ratio=${ratio}`);
-      if (json.success) {
-        setPaths((prev) => ({ ...prev, [ratio]: json.data.path }));
-      } else {
-        setPosterError(json.error || json.detail || "生成失败");
-      }
-    } catch (e) {
-      setPosterError(`生成失败：${e}`);
-    } finally {
-      setGenerating(false);
-    }
-  };
-
-  const openPoster = () => {
-    if (!posterPath) return;
-    const electronAPI = (window as any).electronAPI;
-    if (electronAPI?.openPath) electronAPI.openPath(posterPath);
-    else alert(`海报路径：\n${posterPath}`);
-  };
 
   const days = calcDays(record.start_date, record.end_date);
 
   return (
     <div className="h-full flex flex-col p-5">
-      {/* 海报预览 / 生成 */}
-      <div className="flex-1 bg-slate-800/60 border border-slate-700/40 rounded-xl p-3 mb-4 min-h-[320px] flex flex-col">
-        <div className="flex items-center justify-between mb-2 gap-2">
-          <div className="flex items-center gap-1 bg-slate-900/60 p-1 rounded-lg border border-slate-700">
-            <button
-              onClick={() => setRatio("a4")}
-              className={clsx(
-                "px-2.5 py-1 rounded text-xs",
-                ratio === "a4" ? "bg-emerald-700/40 text-emerald-200" : "text-slate-400"
-              )}
-            >
-              A4 竖版
-            </button>
-            <button
-              onClick={() => setRatio("phone")}
-              className={clsx(
-                "px-2.5 py-1 rounded text-xs",
-                ratio === "phone" ? "bg-emerald-700/40 text-emerald-200" : "text-slate-400"
-              )}
-            >
-              手机分享
-            </button>
-          </div>
-          <button
-            onClick={generate}
-            disabled={generating}
-            className="text-xs px-3 py-1.5 rounded-lg bg-amber-700/70 hover:bg-amber-600 text-white disabled:opacity-50"
-          >
-            {generating ? "生成中..." : posterPath ? "重新生成" : "生成海报"}
-          </button>
+      {/* 行程概览 */}
+      <div className="bg-slate-800/60 border border-slate-700/40 rounded-xl p-4 mb-4">
+        <div className="text-sm text-slate-300">🗺️ 已归档行程</div>
+        <div className="text-xs text-slate-500 mt-1 leading-relaxed">
+          地图页可以查看路线、站点缩略图和每个景点的照片数量。
         </div>
-
-        {posterError && (
-          <div className="text-xs text-red-400 mb-2">{posterError}</div>
-        )}
-
-        <div className="flex-1 min-h-0 flex items-center justify-center bg-slate-900/30 rounded-lg overflow-hidden">
-          {generating ? (
-            <div className="text-center text-slate-400 text-sm">
-              <div className="text-3xl animate-pulse mb-2">🖼️</div>
-              正在绘制手绘海报...
-            </div>
-          ) : posterPath ? (
-            <img
-              src={backendUrl(`/api/trips/records/${record.id}/poster/file?ratio=${ratio}&v=${encodeURIComponent(posterPath)}`)}
-              alt="行程海报"
-              className="max-w-full max-h-[52vh] object-contain shadow-2xl"
-            />
-          ) : (
-            <div className="text-center text-slate-500 text-sm px-6">
-              <div className="text-4xl mb-2 opacity-40">🖼️</div>
-              还没有海报
-              <div className="text-xs mt-1 opacity-60">点「生成海报」，自动排版地图与照片</div>
-            </div>
-          )}
-        </div>
-
-        {posterPath && (
-          <button
-            onClick={openPoster}
-            className="mt-2 w-full text-xs py-1.5 rounded-lg border border-slate-700 text-slate-300 hover:text-emerald-300"
-          >
-            📂 打开海报文件
-          </button>
-        )}
       </div>
 
       {/* 基础信息卡片 */}
@@ -551,9 +449,9 @@ export default function MyTripsPage() {
           )}
         </div>
 
-        {/* 右列（2/5，海报预览）*/}
+        {/* 右列（2/5，行程详情）*/}
         <div className="col-span-2 sticky top-4 bg-slate-900/60 border border-slate-700/50 rounded-xl min-h-[500px]">
-          <PosterPreview record={selectedRecord} />
+          <TripDetailPanel record={selectedRecord} />
         </div>
       </div>
     </div>

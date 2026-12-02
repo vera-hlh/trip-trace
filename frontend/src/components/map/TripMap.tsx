@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { transportSvg, type TransportMode } from "./transport";
+import { backendUrl } from "@/api/backend";
 
 export type MapProvider = "gaode" | "osm";
 export type MapStyle = "original" | "hand";
@@ -17,6 +18,7 @@ export interface MapStop {
   lat: number;
   lon: number;
   count: number;
+  cover_path?: string;
   start_date: string | null;
   end_date: string | null;
 }
@@ -279,7 +281,10 @@ function mapSize(map: any): [number, number] {
 
 function stopHtml(stop: MapStop, index: number, hand: boolean, active: boolean, color: string): string {
   const cls = `map-stop-pin ${hand ? "is-hand" : ""} ${active ? "is-active" : ""}`;
-  return `<div class="${cls}" title="${stop.name}"><span class="map-stop-num" style="background:${color}">${index + 1}</span><span class="map-stop-label">${stop.name}</span></div>`;
+  const cover = stop.cover_path
+    ? `<img class="map-stop-thumb" src="${backendUrl(`/api/media/thumbnail?path=${encodeURIComponent(stop.cover_path)}&width=96&quality=68`)}" alt="" loading="lazy" />`
+    : `<span class="map-stop-num" style="background:${color}">${index + 1}</span>`;
+  return `<div class="${cls}" title="${stop.name}"><div class="map-stop-thumb-wrap">${cover}<span class="map-stop-count">${stop.count}</span><span class="map-stop-index">${index + 1}</span></div><span class="map-stop-label">${stop.name}</span></div>`;
 }
 
 function moveHtml(mode: TransportMode, color: string, hand: boolean): string {
