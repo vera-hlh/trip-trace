@@ -131,6 +131,8 @@ New-Item -ItemType Directory -Force "$test\src", "$test\out" | Out-Null
 
 按第 2、3 节启动后端（隔离 DB）和 Electron。
 
+上次编辑的方案会通过 `currentPlanId` 自动恢复；如果后端数据库换了/方案被删，日志会提示“恢复方案失败”，需要重新生成。
+
 ### 5.3 扫描与地理编码
 
 1. 源目录选宜昌样本；

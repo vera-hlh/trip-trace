@@ -175,6 +175,9 @@ export const useAppStore = create<AppState>()(
         tripStructure: s.tripStructure,
         tripType: s.tripType,
         archiveMode: s.archiveMode,
+        currentPlanId: s.currentPlanId,
+        planVersion: s.planVersion,
+        planExecuted: s.planExecuted,
       }),
     }
   )

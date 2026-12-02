@@ -265,6 +265,38 @@ export default function ScanPage() {
     setLogs((prev) => [`[${ts}] ${msg}`, ...prev.slice(0, 80)]);
   };
 
+  // 启动时恢复上次编辑的方案（planId/version 已持久化）
+  useEffect(() => {
+    const planId = useAppStore.getState().currentPlanId;
+    if (!planId) return;
+    let cancelled = false;
+    getArchivePlan(planId)
+      .then((detail) => {
+        if (cancelled || !detail.success || !detail.data) {
+          if (!cancelled) addLog(`恢复方案 #${planId} 失败`);
+          return;
+        }
+        const { plan, trips_structure, files } = detail.data;
+        const parsed = buildTripData(trips_structure, files);
+        setCurrentPlanId(plan.id);
+        setPlanVersion(plan.plan_version);
+        setPlanExecuted(plan.status === "executed");
+        setTripStructure(parsed);
+        setPreviewSummary({
+          total_files: files.length,
+          big_trips_created: parsed.length,
+          sub_trips_created: parsed.reduce((n, b) => n + b.sub_trips.length, 0),
+          files_without_gps: 0,
+        });
+        setStep("done");
+        addLog(`已恢复方案 #${plan.id} v${plan.plan_version}`);
+      })
+      .catch((e) => {
+        if (!cancelled) addLog(`恢复方案 #${planId} 失败：${e}`);
+      });
+    return () => { cancelled = true; };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   // ── 扫描 ───────────────────────────────────────────────────
 
   const lastProgress = [...scanEvents]
