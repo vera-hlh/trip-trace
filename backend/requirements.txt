@@ -1,50 +1,50 @@
 # ==============================
-# TripTrace 后端运行时依赖
-# 版本与 2026-11 的 backend/.venv 对齐
+# TripTrace backend runtime dependencies
+# Versions aligned with backend/.venv (2026-11)
 # ==============================
 
-# Web 框架
+# Web framework
 fastapi==0.136.3
 uvicorn[standard]==0.49.0
 
-# 数据库
+# Database
 sqlalchemy==2.0.50
 aiosqlite==0.22.1
 pydantic==2.13.4
 pydantic-settings==2.14.1
 
-# 照片元数据处理
+# Photo metadata
 Pillow==12.2.0
 pillow-heif==1.8.1
 piexif==1.1.3
 
-# 视频元数据处理
+# Video metadata
 mutagen==1.47.0
 
-# 逆地理编码
+# Reverse geocoding
 reverse_geocoder==1.5.1
 httpx==0.27.0
 
-# 地图生成
+# Map generation
 folium==0.16.0
 
-# 地图视频导出（内置 ffmpeg 可执行文件）
+# Map video export (bundled ffmpeg executable)
 imageio-ffmpeg==0.6.0
 
-# 时区处理
+# Time zones
 pytz==2026.2
 
-# 删除原文件时移入回收站
+# Move deleted originals to recycle bin
 send2trash==2.2.0
 
 # ==============================
-# 可选依赖（未安装时自动降级）
+# Optional dependencies (fallback if missing)
 # ==============================
 
-# 视频精确时区；缺失时 utc_to_local 回退到 Asia/Shanghai
+# Precise video timezone; falls back to Asia/Shanghai
 # timezonefinder==6.5.2
 
-# Phase 6 视频导出（v1.1 才启用，默认不装）
+# Full video composition (v1.1, not installed by default)
 # moviepy==1.0.3
 # opencv-python-headless==4.9.0.80
 # ffmpeg-python==0.2.0
