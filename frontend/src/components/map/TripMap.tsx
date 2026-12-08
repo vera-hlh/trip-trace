@@ -718,7 +718,7 @@ export function TripMap({
         if (cancelled) return;
         const leg = legs[i];
         const bounds = boundsOfPoints(leg.path);
-        const zoom = Math.max(7, Math.min(13, zoomForBounds(bounds, vw, vh, 80)));
+        const zoom = Math.max(3, Math.min(13, zoomForBounds(bounds, vw, vh, 80)));
         const [clat, clon] = centerOfBounds(bounds);
 
         // 每段先缩放到该段，短距离也能看到连线
@@ -805,7 +805,7 @@ export function TripMap({
       const [vw, vh] = mapSize(bundle.map);
       const firstInfo = legInfos[0];
       const firstBounds = boundsOfPoints(firstInfo?.animPath ?? [[first.lat, first.lon]]);
-      const firstZoom = Math.max(7, Math.min(13, zoomForBounds(firstBounds, vw, vh, 80)));
+      const firstZoom = Math.max(3, Math.min(13, zoomForBounds(firstBounds, vw, vh, 80)));
       bundle.startFollow(first.lat, first.lon, firstZoom);
       bundle.setStopVisible(0, true);
 
@@ -814,7 +814,7 @@ export function TripMap({
         const info = legInfos[i];
         const from = byId.get(data.legs[i].from)!;
         const legBounds = boundsOfPoints(info.animPath);
-        const legZoom = Math.max(7, Math.min(13, zoomForBounds(legBounds, vw, vh, 80)));
+        const legZoom = Math.max(3, Math.min(13, zoomForBounds(legBounds, vw, vh, 80)));
         // 道路模式全部锁定镜头；概览模式 20km 以内才跟随
         const lockCamera = routeStyle === "road" || info.distance > 20;
         const target: [number, number] = lockCamera
