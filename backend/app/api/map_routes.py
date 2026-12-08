@@ -264,6 +264,21 @@ async def get_map_data(
             old_dir = os.path.dirname(os.path.normpath(f.original_path))
             if os.path.normcase(cur_dir) != os.path.normcase(old_dir):
                 folder_paths.append(cur_dir)
+        unique_folders = list(dict.fromkeys(folder_paths))
+        total_count = count
+        if unique_folders:
+            folder_set = {
+                os.path.normcase(os.path.normpath(folder))
+                for folder in unique_folders
+            }
+            total_count = sum(
+                1
+                for f in files
+                if (f.current_path or f.original_path)
+                and os.path.normcase(os.path.normpath(
+                    os.path.dirname(f.current_path or f.original_path)
+                )) in folder_set
+            )
         stops.append({
             "id": f"s{idx}",
             "name": label,
@@ -273,9 +288,10 @@ async def get_map_data(
             "area_name": getattr(first, "area_name", "") or "",
             "lat": lat,
             "lon": lon,
-            "count": count,
+            "count": total_count,
+            "gps_count": count,
             "cover_path": cover,
-            "folder_paths": list(dict.fromkeys(folder_paths)),
+            "folder_paths": unique_folders,
             "start_date": times[0].isoformat(timespec="seconds") if times else None,
             "end_date": times[-1].isoformat(timespec="seconds") if times else None,
         })

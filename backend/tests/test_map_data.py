@@ -127,6 +127,8 @@ def test_map_photos_include_non_gps_in_archived_folder(tmp_path):
             await db.commit()
             data = (await map_routes.get_map_data(None, db))["data"]
             assert data["stops"][0]["folder_paths"] == [folder]
+            assert data["stops"][0]["gps_count"] == 1
+            assert data["stops"][0]["count"] == 2
             photos = await map_routes.get_map_photos(
                 city=None, area=None, province=None, limit=20,
                 folder_path=None, folder=[folder], db=db,
