@@ -298,8 +298,13 @@ export default function MapPage() {
     setPhotosTotal(stop.count);
     try {
       const params = new URLSearchParams({ limit: "60" });
-      if (stop.area_name) params.set("area", stop.area_name);
-      else if (stop.city) params.set("city", stop.city);
+      if (stop.folder_paths && stop.folder_paths.length > 0) {
+        for (const folder of stop.folder_paths) params.append("folder", folder);
+      } else if (stop.area_name) {
+        params.set("area", stop.area_name);
+      } else if (stop.city) {
+        params.set("city", stop.city);
+      }
       if (sourceFolderPath) params.set("folder_path", sourceFolderPath);
       const json = await apiGet<any>(`/api/map/photos?${params}`);
       if (json.success) {

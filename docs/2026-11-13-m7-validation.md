@@ -18,7 +18,7 @@
 
 | 项目 | 结果 |
 |---|---|
-| 后端单元/集成测试 | **168 passed** |
+| 后端单元/集成测试 | **169 passed** |
 | 前端 TypeScript | `tsc --noEmit` 通过 |
 | 前端 renderer 构建 | `vite build --mode renderer` 通过 |
 | CI | 绿 |

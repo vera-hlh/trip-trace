@@ -63,7 +63,7 @@ def test_map_data_groups_areas_and_route(tmp_path, monkeypatch):
 
             photos = await map_routes.get_map_photos(
                 city=None, area="三峡大坝旅游区", province=None,
-                limit=10, folder_path=None, db=db,
+                limit=10, folder_path=None, folder=[], db=db,
             )
             assert photos["data"]["total"] == 2
             assert len(photos["data"]["files"]) == 2
@@ -95,6 +95,44 @@ def test_map_data_long_leg_uses_arc(tmp_path, monkeypatch):
             assert leg["mode"] == "long"
             assert leg["transport"] == "plane"
             assert len(leg["points"]) > 10
+        await engine.dispose()
+
+    asyncio.run(run())
+
+
+def test_map_photos_include_non_gps_in_archived_folder(tmp_path):
+    async def run():
+        db_path = (tmp_path / "map_folder.sqlite").as_posix()
+        engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        factory = async_sessionmaker(engine, expire_on_commit=False)
+        async with factory() as db:
+            folder = str(tmp_path / "out" / "trip" / "02_stop")
+            import os as _os
+            db.add_all([
+                MediaFile(
+                    original_path="C:/in/gps.jpg", current_path=_os.path.join(folder, "gps.jpg"),
+                    file_name="gps.jpg", file_type="photo",
+                    datetime_original="2026-02-11T10:00:00",
+                    latitude=30.8, longitude=111.2, city="宜昌市",
+                    has_gps=True,
+                ),
+                MediaFile(
+                    original_path="C:/in/nogps.jpg", current_path=_os.path.join(folder, "nogps.jpg"),
+                    file_name="nogps.jpg", file_type="photo",
+                    datetime_original="2026-02-11T10:05:00", city=None, has_gps=False,
+                ),
+            ])
+            await db.commit()
+            data = (await map_routes.get_map_data(None, db))["data"]
+            assert data["stops"][0]["folder_paths"] == [folder]
+            photos = await map_routes.get_map_photos(
+                city=None, area=None, province=None, limit=20,
+                folder_path=None, folder=[folder], db=db,
+            )
+            assert photos["data"]["total"] == 2
+            assert {f["file_name"] for f in photos["data"]["files"]} == {"gps.jpg", "nogps.jpg"}
         await engine.dispose()
 
     asyncio.run(run())

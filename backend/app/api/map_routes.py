@@ -15,7 +15,7 @@ from datetime import datetime
 import httpx
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import HTMLResponse
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -255,6 +255,15 @@ async def get_map_data(
             ),
             "",
         )
+        # 归档后的子行程目录：用它把同一文件夹里“无 GPS”的文件也带出来
+        folder_paths: list[str] = []
+        for f in group:
+            if not f.current_path or not f.original_path:
+                continue
+            cur_dir = os.path.dirname(os.path.normpath(f.current_path))
+            old_dir = os.path.dirname(os.path.normpath(f.original_path))
+            if os.path.normcase(cur_dir) != os.path.normcase(old_dir):
+                folder_paths.append(cur_dir)
         stops.append({
             "id": f"s{idx}",
             "name": label,
@@ -266,6 +275,7 @@ async def get_map_data(
             "lon": lon,
             "count": count,
             "cover_path": cover,
+            "folder_paths": list(dict.fromkeys(folder_paths)),
             "start_date": times[0].isoformat(timespec="seconds") if times else None,
             "end_date": times[-1].isoformat(timespec="seconds") if times else None,
         })
@@ -337,11 +347,21 @@ async def get_map_photos(
     area: str | None = Query(None, description="景区名称（优先）"),
     province: str | None = Query(None, description="省份名称（辅助筛选）"),
     limit: int = Query(60, ge=1, le=200, description="最大返回数量"),
-    folder_path: str | None = Query(None, description="可选：限定文件夹范围"),
+    folder_path: str | None = Query(None, description="可选：限定扫描源文件夹范围"),
+    folder: list[str] = Query(default=[], description="可选：只取这些归档目录下的文件"),
     db: AsyncSession = Depends(get_db),
 ):
     conditions = []
-    if area:
+    if folder:
+        folder_conditions = []
+        for raw in folder:
+            prefix = os.path.normpath(raw.strip()).rstrip("\\/") + os.sep
+            if prefix.strip():
+                folder_conditions.append(MediaFile.current_path.like(f"{prefix}%"))
+                folder_conditions.append(MediaFile.original_path.like(f"{prefix}%"))
+        if folder_conditions:
+            conditions.append(or_(*folder_conditions))
+    elif area:
         conditions.append(MediaFile.area_name == area)
     elif city:
         conditions.append(MediaFile.city.like(f"%{city}%"))

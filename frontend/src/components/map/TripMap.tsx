@@ -19,6 +19,7 @@ export interface MapStop {
   lon: number;
   count: number;
   cover_path?: string;
+  folder_paths?: string[];
   start_date: string | null;
   end_date: string | null;
 }
