@@ -8,7 +8,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { useAppStore } from "@/store/appStore";
-import { apiGet, backendUrl } from "@/api/backend";
+import { apiGet, apiPost, backendUrl } from "@/api/backend";
 import {
   TripMap,
   type MapData,
@@ -213,6 +213,14 @@ export default function MapPage() {
   const [showHelp, setShowHelp] = useState(true);
   const [showModes, setShowModes] = useState(false);
 
+  const [videoOpen, setVideoOpen] = useState(false);
+  const [videoRatio, setVideoRatio] = useState<"16:9" | "9:16">("16:9");
+  const [videoDuration, setVideoDuration] = useState(12);
+  const [videoGenerating, setVideoGenerating] = useState(false);
+  const [videoName, setVideoName] = useState("");
+  const [videoFilePath, setVideoFilePath] = useState("");
+  const [videoError, setVideoError] = useState("");
+
   const loadMapData = useCallback(async () => {
     setMapLoading(true);
     setMapError("");
@@ -328,6 +336,40 @@ export default function MapPage() {
     setMapError(msg);
   }, []);
 
+  const generateVideo = async () => {
+    if (!mapData || mapData.legs.length === 0) return;
+    setVideoGenerating(true);
+    setVideoError("");
+    setVideoName("");
+    setVideoFilePath("");
+    try {
+      const params = new URLSearchParams({
+        ratio: videoRatio,
+        style: style,
+        duration: String(videoDuration),
+      });
+      if (sourceFolderPath) params.set("folder_path", sourceFolderPath);
+      const json = await apiPost<any>(`/api/map/video?${params}`);
+      if (json.success) {
+        setVideoName(json.data.name);
+        setVideoFilePath(json.data.path || "");
+      } else {
+        setVideoError(json.error || json.detail || "视频生成失败");
+      }
+    } catch (e) {
+      setVideoError(`视频生成失败：${e}`);
+    } finally {
+      setVideoGenerating(false);
+    }
+  };
+
+  const openVideo = () => {
+    if (!videoName) return;
+    const electronAPI = (window as any).electronAPI;
+    if (electronAPI?.openPath) electronAPI.openPath(videoFilePath);
+    else alert(`视频文件：${videoFilePath}`);
+  };
+
   const legKey = (leg: { from: string; to: string }) => `${leg.from}->${leg.to}`;
   const transportFor = (leg: { from: string; to: string; transport?: TransportMode }) =>
     transportOverrides[legKey(leg)] || leg.transport || "car";
@@ -417,6 +459,13 @@ export default function MapPage() {
             className="text-xs px-3 py-1.5 rounded-lg border border-emerald-700/60 bg-emerald-800/30 text-emerald-200 hover:bg-emerald-700/40 disabled:opacity-40 transition-colors"
           >
             {playing ? "⏹ 停止" : "▶ 播放路线"}
+          </button>
+          <button
+            onClick={() => { setPlaying(false); setVideoOpen(true); setVideoError(""); }}
+            disabled={!mapData || mapData.legs.length === 0}
+            className="text-xs px-3 py-1.5 rounded-lg border border-violet-700/60 bg-violet-800/30 text-violet-200 hover:bg-violet-700/40 disabled:opacity-40 transition-colors"
+          >
+            🎬 导出视频
           </button>
           <select
             value={playSpeed}
@@ -587,6 +636,74 @@ export default function MapPage() {
               </div>
               <div className="px-3 pb-2 text-[10px] text-amber-300/70">
                 颜色由浅到深表示行进顺序；播放时按当前方式移动。
+              </div>
+            </div>
+          )}
+
+          {videoOpen && (
+            <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-6" onClick={() => !videoGenerating && setVideoOpen(false)}>
+              <div className="bg-slate-900 border border-slate-600 rounded-xl w-full max-w-3xl p-5" onClick={(e) => e.stopPropagation()}>
+                <div className="flex items-center justify-between mb-3">
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-100">🎬 导出地图视频</h3>
+                    <p className="text-xs text-slate-500 mt-0.5">MP4 / H.264 / 30fps / 无音频</p>
+                  </div>
+                  <button onClick={() => !videoGenerating && setVideoOpen(false)} className="text-slate-400 hover:text-white text-xl">✕</button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 mb-4 text-xs">
+                  <label className="text-slate-400">
+                    画幅
+                    <select value={videoRatio} onChange={(e) => setVideoRatio(e.target.value as "16:9" | "9:16")}
+                      className="mt-1 w-full bg-slate-800 border border-slate-600 rounded px-2 py-1.5 text-slate-200">
+                      <option value="16:9">16:9 横屏</option>
+                      <option value="9:16">9:16 竖屏</option>
+                    </select>
+                  </label>
+                  <label className="text-slate-400">
+                    时长
+                    <select value={videoDuration} onChange={(e) => setVideoDuration(Number(e.target.value))}
+                      className="mt-1 w-full bg-slate-800 border border-slate-600 rounded px-2 py-1.5 text-slate-200">
+                      <option value={8}>8 秒</option>
+                      <option value={12}>12 秒</option>
+                      <option value={20}>20 秒</option>
+                    </select>
+                  </label>
+                </div>
+
+                {videoError && <div className="text-xs text-red-400 mb-2">{videoError}</div>}
+
+                {videoName ? (
+                  <div className="space-y-3">
+                    <video
+                      controls
+                      className="w-full max-h-[55vh] bg-black rounded-lg"
+                      src={backendUrl(`/api/map/video/file?name=${encodeURIComponent(videoName)}`)}
+                    />
+                    <div className="flex gap-2 justify-end">
+                      <button onClick={openVideo} className="text-xs px-3 py-1.5 rounded bg-slate-700 hover:bg-slate-600 text-slate-200">
+                        📂 打开视频文件
+                      </button>
+                      <button onClick={generateVideo} disabled={videoGenerating}
+                        className="text-xs px-3 py-1.5 rounded bg-violet-700 hover:bg-violet-600 text-white disabled:opacity-50">
+                        重新生成
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="h-48 rounded-lg bg-slate-800/60 border border-slate-700 flex items-center justify-center text-slate-500 text-sm">
+                    {videoGenerating ? "正在渲染视频，约 10–60 秒..." : "选择画幅和时长后生成"}
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-2 mt-4">
+                  <button onClick={() => setVideoOpen(false)} disabled={videoGenerating}
+                    className="text-xs px-3 py-1.5 rounded bg-slate-700 text-slate-300 disabled:opacity-50">关闭</button>
+                  <button onClick={generateVideo} disabled={videoGenerating || !mapData}
+                    className="text-xs px-4 py-1.5 rounded bg-violet-700 hover:bg-violet-600 text-white disabled:opacity-50">
+                    {videoGenerating ? "渲染中..." : videoName ? "重新生成" : "开始生成"}
+                  </button>
+                </div>
               </div>
             </div>
           )}

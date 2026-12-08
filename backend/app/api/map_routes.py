@@ -8,18 +8,19 @@ GET /api/map/photos  - 指定景区/城市的照片列表
 """
 import asyncio
 import logging
+from pathlib import Path as _FilePath
 import math
 import os
 from datetime import datetime
 
 import httpx
-from fastapi import APIRouter, Depends, Query
-from fastapi.responses import HTMLResponse
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import FileResponse, HTMLResponse
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.database import get_db
+from app.core.database import app_data_dir, get_db
 from app.models.file import MediaFile
 from app.services.metadata_service import _gcj02_to_wgs84
 
@@ -340,6 +341,49 @@ async def get_map_data(
             },
         },
     }
+
+
+# ── 地图视频（M9）────────────────────────────────────────────
+
+@router.post("/map/video")
+async def create_map_video(
+    folder_path: str | None = Query(None, description="可选：只导出该文件夹的照片"),
+    ratio: str = Query("16:9", pattern="^(16:9|9:16)$"),
+    style: str = Query("hand", pattern="^(hand|original)$"),
+    duration: int = Query(12, ge=6, le=30),
+    db: AsyncSession = Depends(get_db),
+):
+    data = await get_map_data(folder_path, db)
+    if not data.get("success") or not data.get("data", {}).get("stops"):
+        raise HTTPException(status_code=400, detail="没有可导出的路线")
+
+    from app.services.video_service import generate_map_video
+    title = os.path.basename((folder_path or "我的旅行").rstrip("\\/")) or "我的旅行"
+    try:
+        path = await generate_map_video(data["data"], ratio, style, duration, title)
+    except Exception as exc:
+        logger.exception("生成地图视频失败")
+        raise HTTPException(status_code=500, detail=f"生成视频失败: {exc}")
+    name = os.path.basename(path)
+    return {
+        "success": True,
+        "data": {
+            "name": name,
+            "path": path,
+            "ratio": ratio,
+            "duration": duration,
+            "url": f"/api/map/video/file?name={name}",
+        },
+    }
+
+
+@router.get("/map/video/file")
+async def get_map_video(name: str = Query(..., description="视频文件名")):
+    safe = _FilePath(name).name
+    path = app_data_dir() / "videos" / safe
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="视频不存在")
+    return FileResponse(path, media_type="video/mp4", filename=safe)
 
 
 # ── 旧版 Folium HTML（保留兼容）──────────────────────────────
