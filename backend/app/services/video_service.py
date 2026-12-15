@@ -87,6 +87,10 @@ async def _base_map(stops: list[dict], legs: list[dict], w: int, h: int,
     base = None
     if settings.gaode_api_key:
         try:
+            # 请求尺寸保持面板宽高比，避免高德静态图被横向/纵向拉伸
+            fit_scale = min(1.0, 1024 / w, 1024 / h)
+            req_w = max(1, round(w * fit_scale))
+            req_h = max(1, round(h * fit_scale))
             async with httpx.AsyncClient(timeout=25) as client:
                 resp = await client.get(
                     "https://restapi.amap.com/v3/staticmap",
@@ -94,13 +98,13 @@ async def _base_map(stops: list[dict], legs: list[dict], w: int, h: int,
                         "key": settings.gaode_api_key,
                         "location": f"{glon},{glat}",
                         "zoom": str(zoom),
-                        "size": f"{min(w, 1024)}*{min(h, 1024)}",
+                        "size": f"{req_w}*{req_h}",
                         "scale": "1",
                     },
                 )
             if "image" in (resp.headers.get("content-type") or ""):
                 from io import BytesIO
-                base = Image.open(BytesIO(resp.content)).convert("RGB").resize((w, h))
+                base = Image.open(BytesIO(resp.content)).convert("RGB").resize((w, h), Image.LANCZOS)
         except Exception:
             base = None
     if base is None:

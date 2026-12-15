@@ -684,10 +684,6 @@ export default function MapPage() {
                       <button onClick={openVideo} className="text-xs px-3 py-1.5 rounded bg-slate-700 hover:bg-slate-600 text-slate-200">
                         📂 打开视频文件
                       </button>
-                      <button onClick={generateVideo} disabled={videoGenerating}
-                        className="text-xs px-3 py-1.5 rounded bg-violet-700 hover:bg-violet-600 text-white disabled:opacity-50">
-                        重新生成
-                      </button>
                     </div>
                   </div>
                 ) : (
