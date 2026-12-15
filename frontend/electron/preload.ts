@@ -20,6 +20,18 @@ contextBridge.exposeInMainWorld("electronAPI", {
   /** 在文件管理器中高亮显示文件 */
   showItemInFolder: (filePath: string): Promise<void> =>
     ipcRenderer.invoke("show-item-in-folder", filePath),
+
+  /** 导出视频时调整窗口尺寸 */
+  resizeWindow: (size: { width: number; height: number }): Promise<void> =>
+    ipcRenderer.invoke("resize-window", size),
+
+  restoreWindow: (): Promise<void> => ipcRenderer.invoke("restore-window"),
+
+  /** 录制当前窗口画面并返回 MP4 结果 */
+  startCapture: (options?: { fps?: number; maxMs?: number }): Promise<any> =>
+    ipcRenderer.invoke("start-capture", options ?? {}),
+
+  stopCapture: (): Promise<void> => ipcRenderer.invoke("stop-capture"),
 });
 
 // 类型声明，供 TypeScript 渲染进程代码提示
@@ -28,6 +40,10 @@ export type ElectronAPI = {
   openSaveDialog: () => Promise<string | null>;
   openPath: (filePath: string) => Promise<void>;
   showItemInFolder: (filePath: string) => Promise<void>;
+  resizeWindow: (size: { width: number; height: number }) => Promise<void>;
+  restoreWindow: () => Promise<void>;
+  startCapture: (options?: { fps?: number; maxMs?: number }) => Promise<any>;
+  stopCapture: () => Promise<void>;
 };
 
 declare global {

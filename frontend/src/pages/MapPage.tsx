@@ -6,7 +6,7 @@
  * - 高德使用 JS API，OSM 使用 Leaflet
  * - 支持「原图 / 手绘」两种风格切换
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAppStore } from "@/store/appStore";
 import { apiGet, apiPost, backendUrl } from "@/api/backend";
 import {
@@ -220,6 +220,8 @@ export default function MapPage() {
   const [videoName, setVideoName] = useState("");
   const [videoFilePath, setVideoFilePath] = useState("");
   const [videoError, setVideoError] = useState("");
+  const [exportMode, setExportMode] = useState(false);
+  const captureActiveRef = useRef(false);
 
   const loadMapData = useCallback(async () => {
     setMapLoading(true);
@@ -390,6 +392,57 @@ export default function MapPage() {
     setPlayToken((v) => v + 1);
   };
 
+  const handlePlaybackDone = useCallback(() => {
+    setPlaying(false);
+    if (captureActiveRef.current) {
+      captureActiveRef.current = false;
+      (window as any).electronAPI?.stopCapture?.();
+    }
+  }, []);
+
+  const captureVideo = async () => {
+    const api = (window as any).electronAPI;
+    if (!api?.startCapture) {
+      setVideoError("录制当前播放仅支持 Electron 桌面应用");
+      return;
+    }
+    if (!mapData || mapData.legs.length === 0) return;
+
+    setVideoError("");
+    setVideoName("");
+    setVideoFilePath("");
+    setVideoGenerating(true);
+    try {
+      const size = videoRatio === "16:9"
+        ? { width: 1280, height: 720 }
+        : { width: 540, height: 960 };
+      await api.resizeWindow(size);
+      setExportMode(true);
+      await new Promise((r) => setTimeout(r, 700));
+
+      captureActiveRef.current = true;
+      const capturePromise = api.startCapture({ fps: 30, maxMs: 60000 });
+      startPlay();
+      const res = await capturePromise;
+      captureActiveRef.current = false;
+      if (res?.success) {
+        setVideoName(res.data.name);
+        setVideoFilePath(res.data.path || "");
+      } else {
+        setVideoError(res?.detail || "录制失败");
+      }
+    } catch (e) {
+      captureActiveRef.current = false;
+      setVideoError(`录制失败：${e}`);
+    } finally {
+      captureActiveRef.current = false;
+      setPlaying(false);
+      setExportMode(false);
+      setVideoGenerating(false);
+      try { await api.restoreWindow(); } catch { /* noop */ }
+    }
+  };
+
   const stopName = (id: string) =>
     mapData?.stops.find((s) => s.id === id)?.name || id;
 
@@ -401,6 +454,30 @@ export default function MapPage() {
       alert(`文件路径：\n${filePath}`);
     }
   };
+
+  if (exportMode && mapData) {
+    return (
+      <div className="w-screen h-screen overflow-hidden bg-slate-950">
+        <TripMap
+          data={mapData}
+          provider={provider}
+          style={style}
+          routeStyle={routeStyle}
+          transportOverrides={transportOverrides}
+          activeStopId={hotspot?.id}
+          playing={playing}
+          playMode={playMode}
+          playToken={playToken}
+          playSpeed={playSpeed}
+          amapKey={amapKey}
+          amapSecurityCode={amapSecurityCode}
+          onSelect={handleSelectStop}
+          onPlaybackDone={handlePlaybackDone}
+          onError={handleMapError}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="h-full flex flex-col">
@@ -572,7 +649,7 @@ export default function MapPage() {
               amapKey={amapKey}
               amapSecurityCode={amapSecurityCode}
               onSelect={handleSelectStop}
-              onPlaybackDone={() => setPlaying(false)}
+              onPlaybackDone={handlePlaybackDone}
               onError={handleMapError}
             />
           )}
@@ -695,6 +772,14 @@ export default function MapPage() {
                 <div className="flex justify-end gap-2 mt-4">
                   <button onClick={() => setVideoOpen(false)} disabled={videoGenerating}
                     className="text-xs px-3 py-1.5 rounded bg-slate-700 text-slate-300 disabled:opacity-50">关闭</button>
+                  <button
+                    onClick={captureVideo}
+                    disabled={videoGenerating || !mapData || !(window as any).electronAPI?.startCapture}
+                    title="录制当前地图播放过程"
+                    className="text-xs px-4 py-1.5 rounded bg-emerald-700 hover:bg-emerald-600 text-white disabled:opacity-50"
+                  >
+                    🎥 录制当前播放
+                  </button>
                   <button onClick={generateVideo} disabled={videoGenerating || !mapData}
                     className="text-xs px-4 py-1.5 rounded bg-violet-700 hover:bg-violet-600 text-white disabled:opacity-50">
                     {videoGenerating ? "渲染中..." : videoName ? "重新生成" : "开始生成"}

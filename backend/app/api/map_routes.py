@@ -8,7 +8,11 @@ GET /api/map/photos  - 指定景区/城市的照片列表
 """
 import asyncio
 import logging
+import subprocess
+import time
 from pathlib import Path as _FilePath
+
+from pydantic import BaseModel
 import math
 import os
 from datetime import datetime
@@ -384,6 +388,53 @@ async def get_map_video(name: str = Query(..., description="视频文件名")):
     if not path.exists():
         raise HTTPException(status_code=404, detail="视频不存在")
     return FileResponse(path, media_type="video/mp4", filename=safe)
+
+
+class EncodeFramesRequest(BaseModel):
+    frames_dir: str
+    fps: int = 30
+
+
+@router.post("/map/video/encode")
+async def encode_video_frames(body: EncodeFramesRequest):
+    """把 Electron capturePage 生成的 PNG 序列编码成 MP4。"""
+    frames_dir = _FilePath(body.frames_dir)
+    if not frames_dir.is_dir():
+        raise HTTPException(status_code=400, detail="帧目录不存在")
+    frames = sorted(frames_dir.glob("frame_*.png"))
+    if len(frames) < 2:
+        raise HTTPException(status_code=400, detail="帧数量不足")
+
+    out_dir = app_data_dir() / "videos"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out = out_dir / f"capture_{int(time.time())}.mp4"
+
+    def _encode() -> None:
+        import imageio_ffmpeg
+        exe = imageio_ffmpeg.get_ffmpeg_exe()
+        cmd = [
+            exe, "-y", "-framerate", str(body.fps),
+            "-i", str(frames_dir / "frame_%05d.png"),
+            "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            "-an", "-movflags", "+faststart", str(out),
+        ]
+        subprocess.run(cmd, check=True, capture_output=True, timeout=300)
+
+    try:
+        await asyncio.to_thread(_encode)
+    except Exception as exc:
+        logger.exception("编码录制帧失败")
+        raise HTTPException(status_code=500, detail=f"编码失败: {exc}")
+
+    return {
+        "success": True,
+        "data": {
+            "name": out.name,
+            "path": str(out),
+            "url": f"/api/map/video/file?name={out.name}",
+            "frames": len(frames),
+        },
+    }
 
 
 # ── 旧版 Folium HTML（保留兼容）──────────────────────────────
