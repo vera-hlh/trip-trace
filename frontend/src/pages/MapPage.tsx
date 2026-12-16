@@ -18,9 +18,35 @@ import {
   type RouteStyle,
 } from "@/components/map/TripMap";
 import { TransportIcon, TRANSPORT_LABELS, type TransportMode } from "@/components/map/transport";
+import { TripInfoPanel } from "@/components/map/TripInfoPanel";
 import clsx from "clsx";
 
 const THUMB_WIDTH = 160;
+
+function chooseVideoRatio(data: MapData | null): "16:9" | "9:16" {
+  if (!data || data.stops.length === 0) return "16:9";
+  const points = [
+    ...data.stops.map((s) => [s.lat, s.lon] as [number, number]),
+    ...data.legs.flatMap((l) => l.points),
+  ];
+  const lats = points.map((p) => p[0]);
+  const lons = points.map((p) => p[1]);
+  const latSpan = Math.max(...lats) - Math.min(...lats);
+  const lonSpan = Math.max(...lons) - Math.min(...lons);
+  const midLat = (Math.max(...lats) + Math.min(...lats)) / 2;
+  const screenWidth = lonSpan * Math.cos((midLat * Math.PI) / 180);
+  return screenWidth >= latSpan * 1.15 ? "16:9" : "9:16";
+}
+
+interface TripRecordSummary {
+  id: number;
+  big_trip_name: string;
+  start_date: string | null;
+  end_date: string | null;
+  sub_trip_count: number;
+  total_files: number;
+  created_at: string;
+}
 
 interface PhotoFile {
   id: number;
@@ -187,7 +213,7 @@ function ModePill({
 }
 
 export default function MapPage() {
-  const { sourceFolderPath, outputFolderPath, setCurrentPage } = useAppStore();
+  const { sourceFolderPath, outputFolderPath, setCurrentPage, setMapExportMode } = useAppStore();
 
   const [mapData, setMapData] = useState<MapData | null>(null);
   const [mapLoading, setMapLoading] = useState(true);
@@ -214,21 +240,40 @@ export default function MapPage() {
   const [showModes, setShowModes] = useState(false);
 
   const [videoOpen, setVideoOpen] = useState(false);
-  const [videoRatio, setVideoRatio] = useState<"16:9" | "9:16">("16:9");
+  const [videoRatio, setVideoRatio] = useState<"auto" | "16:9" | "9:16">("auto");
   const [videoDuration, setVideoDuration] = useState(12);
   const [videoGenerating, setVideoGenerating] = useState(false);
   const [videoName, setVideoName] = useState("");
   const [videoFilePath, setVideoFilePath] = useState("");
   const [videoError, setVideoError] = useState("");
   const [exportMode, setExportMode] = useState(false);
+  const [trips, setTrips] = useState<TripRecordSummary[]>([]);
+  const [tripsLoaded, setTripsLoaded] = useState(false);
+  const [selectedTripId, setSelectedTripId] = useState<number | null>(null);
   const captureActiveRef = useRef(false);
 
+  useEffect(() => {
+    let cancelled = false;
+    apiGet<any>("/api/trips/records?page_size=50&sort=created_at_desc")
+      .then((json) => {
+        if (cancelled) return;
+        const rows: TripRecordSummary[] = json.success ? (json.data.records || []) : [];
+        setTrips(rows);
+        setSelectedTripId(rows[0]?.id ?? null);
+      })
+      .catch(() => {})
+      .finally(() => { if (!cancelled) setTripsLoaded(true); });
+    return () => { cancelled = true; };
+  }, []);
+
   const loadMapData = useCallback(async () => {
+    if (!tripsLoaded) return;
     setMapLoading(true);
     setMapError("");
     try {
       const params = new URLSearchParams();
-      if (sourceFolderPath) params.set("folder_path", sourceFolderPath);
+      if (selectedTripId != null) params.set("trip_record_id", String(selectedTripId));
+      else if (sourceFolderPath) params.set("folder_path", sourceFolderPath);
       const json = await apiGet<any>(`/api/map/data?${params}`);
       if (json.success) {
         setMapData(json.data);
@@ -240,11 +285,16 @@ export default function MapPage() {
     } finally {
       setMapLoading(false);
     }
-  }, [sourceFolderPath]);
+  }, [sourceFolderPath, selectedTripId, tripsLoaded]);
 
   useEffect(() => {
     loadMapData();
   }, [loadMapData]);
+
+  useEffect(() => {
+    setMapExportMode(exportMode);
+    return () => setMapExportMode(false);
+  }, [exportMode, setMapExportMode]);
 
   useEffect(() => {
     let cancelled = false;
@@ -315,7 +365,7 @@ export default function MapPage() {
       } else if (stop.city) {
         params.set("city", stop.city);
       }
-      if (sourceFolderPath) params.set("folder_path", sourceFolderPath);
+      if (selectedTripId == null && sourceFolderPath) params.set("folder_path", sourceFolderPath);
       const json = await apiGet<any>(`/api/map/photos?${params}`);
       if (json.success) {
         setPhotos(json.data.files || []);
@@ -346,11 +396,12 @@ export default function MapPage() {
     setVideoFilePath("");
     try {
       const params = new URLSearchParams({
-        ratio: videoRatio,
+        ratio: effectiveVideoRatio,
         style: style,
         duration: String(videoDuration),
       });
-      if (sourceFolderPath) params.set("folder_path", sourceFolderPath);
+      if (selectedTripId != null) params.set("trip_record_id", String(selectedTripId));
+      else if (sourceFolderPath) params.set("folder_path", sourceFolderPath);
       const json = await apiPost<any>(`/api/map/video?${params}`);
       if (json.success) {
         setVideoName(json.data.name);
@@ -371,6 +422,9 @@ export default function MapPage() {
     if (electronAPI?.openPath) electronAPI.openPath(videoFilePath);
     else alert(`视频文件：${videoFilePath}`);
   };
+
+  const selectedTrip = trips.find((t) => t.id === selectedTripId) || null;
+  const effectiveVideoRatio = videoRatio === "auto" ? chooseVideoRatio(mapData) : videoRatio;
 
   const legKey = (leg: { from: string; to: string }) => `${leg.from}->${leg.to}`;
   const transportFor = (leg: { from: string; to: string; transport?: TransportMode }) =>
@@ -413,7 +467,7 @@ export default function MapPage() {
     setVideoFilePath("");
     setVideoGenerating(true);
     try {
-      const size = videoRatio === "16:9"
+      const size = effectiveVideoRatio === "16:9"
         ? { width: 1280, height: 720 }
         : { width: 540, height: 960 };
       await api.resizeWindow(size);
@@ -475,6 +529,14 @@ export default function MapPage() {
           onPlaybackDone={handlePlaybackDone}
           onError={handleMapError}
         />
+        <TripInfoPanel
+          record={selectedTrip}
+          stops={mapData.stops}
+          legs={mapData.legs}
+          selectedStopId={hotspot?.id}
+          onSelectStop={handleSelectStop}
+          compact={effectiveVideoRatio === "9:16"}
+        />
       </div>
     );
   }
@@ -483,9 +545,30 @@ export default function MapPage() {
     <div className="h-full flex flex-col">
       <div className="flex items-center justify-between px-6 py-3 border-b border-slate-700/50 flex-shrink-0 bg-slate-900/60">
         <div className="min-w-0">
-          <h1 className="text-base font-bold text-slate-100">🗺️ 行程地图</h1>
+          <div className="flex items-center gap-2">
+            <h1 className="text-base font-bold text-slate-100">🗺️ 行程地图</h1>
+            <select
+              value={selectedTripId ?? ""}
+              onChange={(e) => {
+                setPlaying(false);
+                setHotspot(null);
+                setSelectedTripId(e.target.value ? Number(e.target.value) : null);
+              }}
+              title="选择旅迹"
+              className="text-xs bg-slate-800 border border-slate-600 rounded px-2 py-1 text-slate-300 max-w-[280px]"
+            >
+              {trips.map((trip) => (
+                <option key={trip.id} value={trip.id}>
+                  {trip.big_trip_name} · {trip.created_at?.slice(0, 10)}
+                </option>
+              ))}
+              {trips.length === 0 && <option value="">当前源目录</option>}
+            </select>
+          </div>
           <p className="text-xs text-slate-400 mt-0.5 truncate">
-            {sourceFolderPath || "显示所有已扫描的 GPS 照片位置"}
+            {selectedTripId != null
+              ? "已选旅迹 · 按归档生成时间排序"
+              : (sourceFolderPath || "显示所有已扫描的 GPS 照片位置")}
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap justify-end">
@@ -731,8 +814,9 @@ export default function MapPage() {
                 <div className="grid grid-cols-2 gap-3 mb-4 text-xs">
                   <label className="text-slate-400">
                     画幅
-                    <select value={videoRatio} onChange={(e) => setVideoRatio(e.target.value as "16:9" | "9:16")}
+                    <select value={videoRatio} onChange={(e) => setVideoRatio(e.target.value as "auto" | "16:9" | "9:16")}
                       className="mt-1 w-full bg-slate-800 border border-slate-600 rounded px-2 py-1.5 text-slate-200">
+                      <option value="auto">自动（按路径判断）</option>
                       <option value="16:9">16:9 横屏</option>
                       <option value="9:16">9:16 竖屏</option>
                     </select>
@@ -747,6 +831,10 @@ export default function MapPage() {
                     </select>
                   </label>
                 </div>
+
+                <p className="text-[11px] text-slate-500 mb-3">
+                  录制当前播放按实际播放长度；上方 8/12/20 秒只用于静态视频。自动画幅按路线的横/纵向占比选择，地图内部保持等比，不会被拉伸。
+                </p>
 
                 {videoError && <div className="text-xs text-red-400 mb-2">{videoError}</div>}
 
@@ -787,6 +875,16 @@ export default function MapPage() {
                 </div>
               </div>
             </div>
+          )}
+
+          {!mapLoading && configLoaded && !mapError && mapData && mapData.stops.length > 0 && (
+            <TripInfoPanel
+              record={selectedTrip}
+              stops={mapData.stops}
+              legs={mapData.legs}
+              selectedStopId={hotspot?.id}
+              onSelectStop={handleSelectStop}
+            />
           )}
 
           {!mapLoading && configLoaded && !mapError && mapData && mapData.stops.length > 0 && (

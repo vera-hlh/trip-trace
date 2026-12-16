@@ -157,9 +157,13 @@ async def run_plan(
     ).scalars().all()
 
     counts: dict[int, int] = {}
+    sub_points: dict[int, list[tuple[float, float]]] = {}
     for pf in files:
         if pf.trip_id is not None:
             counts[pf.trip_id] = counts.get(pf.trip_id, 0) + 1
+            media_file = media_by_id.get(pf.media_file_id)
+            if media_file and media_file.has_gps and media_file.latitude is not None and media_file.longitude is not None:
+                sub_points.setdefault(pf.trip_id, []).append((media_file.latitude, media_file.longitude))
 
     total = len(files)
     yield {"type": "start", "plan_id": plan.id, "total": total,
@@ -314,16 +318,22 @@ async def run_plan(
         if not os.path.isdir(big_dir):
             continue
         big_subs = [s for s in subs.values() if s.parent_id == big.id]
-        sub_payload = [
-            {
+        sub_payload = []
+        for s in big_subs:
+            points = sub_points.get(s.id, [])
+            center_lat = sum(p[0] for p in points) / len(points) if points else None
+            center_lon = sum(p[1] for p in points) / len(points) if points else None
+            sub_payload.append({
                 "name": s.display_name or s.folder_name,
+                "folder": s.folder_name,
+                "area_name": s.area_name or "",
                 "location": s.location_label or "",
                 "start_date": s.start_date,
                 "end_date": s.end_date,
                 "file_count": counts.get(s.id, 0),
-            }
-            for s in big_subs
-        ]
+                "center_lat": center_lat,
+                "center_lon": center_lon,
+            })
         db.add(TripRecord(
             user_id="local",
             big_trip_name=big.display_name or big.folder_name,

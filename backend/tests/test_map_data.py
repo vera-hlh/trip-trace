@@ -50,7 +50,7 @@ def test_map_data_groups_areas_and_route(tmp_path, monkeypatch):
             ])
             await db.commit()
 
-            resp = await map_routes.get_map_data(None, db)
+            resp = await map_routes.get_map_data(None, db, None)
             data = resp["data"]
             assert len(data["stops"]) == 3
             assert [s["name"] for s in data["stops"]] == [
@@ -90,7 +90,7 @@ def test_map_data_long_leg_uses_arc(tmp_path, monkeypatch):
                 make_file(2, "hrb.jpg", "哈尔滨", 45.80, 126.53, "2026-01-03T10:00:00"),
             ])
             await db.commit()
-            resp = await map_routes.get_map_data(None, db)
+            resp = await map_routes.get_map_data(None, db, None)
             leg = resp["data"]["legs"][0]
             assert leg["mode"] == "long"
             assert leg["transport"] == "plane"
@@ -125,7 +125,7 @@ def test_map_photos_include_non_gps_in_archived_folder(tmp_path):
                 ),
             ])
             await db.commit()
-            data = (await map_routes.get_map_data(None, db))["data"]
+            data = (await map_routes.get_map_data(None, db, None))["data"]
             assert data["stops"][0]["folder_paths"] == [folder]
             assert data["stops"][0]["gps_count"] == 1
             assert data["stops"][0]["count"] == 2

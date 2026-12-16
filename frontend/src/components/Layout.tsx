@@ -86,9 +86,10 @@ interface LayoutProps {
 }
 
 export default function Layout({ children }: LayoutProps) {
+  const mapExportMode = useAppStore((s) => s.mapExportMode);
   return (
     <div className="flex h-screen overflow-hidden bg-slate-950 text-slate-100">
-      <Sidebar />
+      {!mapExportMode && <Sidebar />}
       <main className="flex-1 overflow-y-auto">
         {children}
       </main>

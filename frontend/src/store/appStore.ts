@@ -73,6 +73,8 @@ interface AppState {
   // 页面导航
   currentPage: AppPage;
   setCurrentPage: (page: AppPage) => void;
+  mapExportMode: boolean;
+  setMapExportMode: (active: boolean) => void;
 
   // 文件夹路径（持久化）
   sourceFolderPath: string;
@@ -118,6 +120,8 @@ export const useAppStore = create<AppState>()(
       // 导航
       currentPage: "home",
       setCurrentPage: (page) => set({ currentPage: page }),
+      mapExportMode: false,
+      setMapExportMode: (active) => set({ mapExportMode: active }),
 
       // 路径
       sourceFolderPath: "",

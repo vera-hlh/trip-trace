@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.database import app_data_dir, get_db
 from app.models.file import MediaFile
+from app.models.trip_record import TripRecord
 from app.services.metadata_service import _gcj02_to_wgs84
 
 logger = logging.getLogger(__name__)
@@ -218,13 +219,160 @@ async def get_map_config():
     }
 
 
-# ── 站点与路线 ───────────────────────────────────────────────
+async def _record_files(db: AsyncSession, record: TripRecord) -> list[MediaFile]:
+    root = os.path.normpath(os.path.join(record.output_folder or "", record.big_trip_folder or ""))
+    if not record.output_folder or not record.big_trip_folder:
+        return []
+    stmt = select(MediaFile).where(
+        or_(
+            MediaFile.current_path.like(f"{root}%"),
+            MediaFile.original_path.like(f"{root}%"),
+        )
+    ).order_by(MediaFile.datetime_original)
+    return list((await db.execute(stmt)).scalars().all())
+
+
+def _record_stops(record: TripRecord, files: list[MediaFile]) -> list[dict]:
+    """按归档子行程目录分组，保留顺序、名称和无 GPS 文件。"""
+    import json as _json
+
+    root = os.path.normpath(os.path.join(record.output_folder or "", record.big_trip_folder or ""))
+    groups: dict[str, list[MediaFile]] = {}
+    for f in files:
+        path = f.current_path or f.original_path
+        if not path:
+            continue
+        rel = os.path.relpath(os.path.normpath(path), root)
+        folder = rel.split(os.sep)[0] if rel and rel != "." else "未分类"
+        groups.setdefault(folder, []).append(f)
+
+    try:
+        meta = _json.loads(record.sub_trips_json or "[]")
+    except Exception:
+        meta = []
+    meta_by_folder = {
+        str(m.get("folder")): m for m in meta if isinstance(m, dict) and m.get("folder")
+    }
+
+    def group_time(fs: list[MediaFile]) -> datetime:
+        values = [_parse_dt(f.datetime_original) for f in fs]
+        valid = [v for v in values if v is not None]
+        return min(valid) if valid else datetime.min
+
+    ordered = sorted(groups.items(), key=lambda item: group_time(item[1]))
+    stops = []
+    for idx, (folder, group) in enumerate(ordered):
+        gps = [
+            f for f in group
+            if f.has_gps and f.latitude is not None and f.longitude is not None
+        ]
+        m = meta_by_folder.get(folder)
+        if m is None and idx < len(meta) and isinstance(meta[idx], dict):
+            m = meta[idx]
+        if len(ordered) != len(meta):
+            m = meta_by_folder.get(folder)
+        if gps:
+            lat = sum(f.latitude for f in gps) / len(gps)
+            lon = sum(f.longitude for f in gps) / len(gps)
+        elif m and m.get("center_lat") is not None and m.get("center_lon") is not None:
+            lat, lon = float(m["center_lat"]), float(m["center_lon"])
+        else:
+            continue
+
+        times = sorted(t for t in (_parse_dt(f.datetime_original) for f in group) if t)
+        first = group[0]
+        folder_path = os.path.dirname(os.path.normpath((first.current_path or first.original_path) or root))
+        cover = next(
+            (
+                (f.current_path or f.original_path)
+                for f in group
+                if f.file_type == "photo" and (f.current_path or f.original_path)
+            ),
+            "",
+        )
+        name = (m or {}).get("name") or folder
+        stops.append({
+            "id": f"s{idx}",
+            "name": name,
+            "city": (first.city or ""),
+            "province": (first.province or ""),
+            "country": (first.country or "中国"),
+            "area_name": (m or {}).get("area_name") or getattr(first, "area_name", "") or "",
+            "lat": lat,
+            "lon": lon,
+            "count": len(group),
+            "gps_count": len(gps),
+            "cover_path": cover,
+            "folder_paths": [folder_path],
+            "start_date": times[0].isoformat(timespec="seconds") if times else None,
+            "end_date": times[-1].isoformat(timespec="seconds") if times else None,
+        })
+    return stops
+
+
+async def _build_legs(stops: list[dict]) -> list[dict]:
+    legs = []
+    for i in range(len(stops) - 1):
+        a, b = stops[i], stops[i + 1]
+        pa = (a["lat"], a["lon"])
+        pb = (b["lat"], b["lon"])
+        distance = _haversine_km(pa, pb)
+        is_domestic = "中国" in (a["country"] or "") or (a["country"] or "").upper() in ("CN", "CHN")
+        if distance > 300:
+            points = _curve_points(pa, pb, 0.12)
+            mode = "long"
+        elif not is_domestic:
+            points = _curve_points(pa, pb, 0.08)
+            mode = "estimated"
+        else:
+            points = await _driving_points(pa, pb)
+            if points is None:
+                points = _curve_points(pa, pb, 0.05)
+                mode = "estimated"
+            else:
+                mode = "drive"
+        legs.append({
+            "from": a["id"],
+            "to": b["id"],
+            "mode": mode,
+            "transport": _infer_transport(distance, is_domestic),
+            "distance_km": round(distance, 1),
+            "points": [[lat, lon] for lat, lon in points],
+        })
+    return legs
+
 
 @router.get("/map/data")
 async def get_map_data(
     folder_path: str | None = Query(None, description="可选：只显示该文件夹的照片"),
     db: AsyncSession = Depends(get_db),
+    trip_record_id: int | None = Query(None, description="可选：按已归档旅迹读取"),
 ):
+    if trip_record_id is not None:
+        record = (
+            await db.execute(select(TripRecord).where(TripRecord.id == trip_record_id))
+        ).scalar_one_or_none()
+        if not record:
+            raise HTTPException(status_code=404, detail="旅迹不存在")
+        files = await _record_files(db, record)
+        stops = _record_stops(record, files)
+        if not stops:
+            return {"success": True, "data": {"stops": [], "legs": [], "bounds": None}}
+        legs = await _build_legs(stops)
+        lats = [s["lat"] for s in stops]
+        lons = [s["lon"] for s in stops]
+        return {
+            "success": True,
+            "data": {
+                "stops": stops,
+                "legs": legs,
+                "bounds": {
+                    "min_lat": min(lats), "max_lat": max(lats),
+                    "min_lon": min(lons), "max_lon": max(lons),
+                },
+            },
+        }
+
     files = await _load_files(db, folder_path)
     gps_files = [
         f for f in files
@@ -260,7 +408,6 @@ async def get_map_data(
             ),
             "",
         )
-        # 归档后的子行程目录：用它把同一文件夹里“无 GPS”的文件也带出来
         folder_paths: list[str] = []
         for f in group:
             if not f.current_path or not f.original_path:
@@ -301,35 +448,7 @@ async def get_map_data(
             "end_date": times[-1].isoformat(timespec="seconds") if times else None,
         })
 
-    legs = []
-    for i in range(len(stops) - 1):
-        a, b = stops[i], stops[i + 1]
-        pa = (a["lat"], a["lon"])
-        pb = (b["lat"], b["lon"])
-        distance = _haversine_km(pa, pb)
-        is_domestic = "中国" in (a["country"] or "") or (a["country"] or "").upper() in ("CN", "CHN")
-        if distance > 300:
-            points = _curve_points(pa, pb, 0.12)
-            mode = "long"
-        elif not is_domestic:
-            points = _curve_points(pa, pb, 0.08)
-            mode = "estimated"
-        else:
-            points = await _driving_points(pa, pb)
-            if points is None:
-                points = _curve_points(pa, pb, 0.05)
-                mode = "estimated"
-            else:
-                mode = "drive"
-        legs.append({
-            "from": a["id"],
-            "to": b["id"],
-            "mode": mode,
-            "transport": _infer_transport(distance, is_domestic),
-            "distance_km": round(distance, 1),
-            "points": [[lat, lon] for lat, lon in points],
-        })
-
+    legs = await _build_legs(stops)
     lats = [s["lat"] for s in stops]
     lons = [s["lon"] for s in stops]
     return {
@@ -356,8 +475,9 @@ async def create_map_video(
     style: str = Query("hand", pattern="^(hand|original)$"),
     duration: int = Query(12, ge=6, le=30),
     db: AsyncSession = Depends(get_db),
+    trip_record_id: int | None = Query(None, description="可选：按已归档旅迹导出"),
 ):
-    data = await get_map_data(folder_path, db)
+    data = await get_map_data(folder_path, db, trip_record_id)
     if not data.get("success") or not data.get("data", {}).get("stops"):
         raise HTTPException(status_code=400, detail="没有可导出的路线")
 
