@@ -54,7 +54,7 @@ export function TripInfoPanel({
     return (
       <button
         onClick={() => setCollapsed(false)}
-        className="absolute left-16 top-3 z-30 text-xs px-2.5 py-1.5 rounded-lg bg-slate-900/90 border border-slate-600 text-slate-200 shadow-lg"
+        className="absolute left-16 top-3 z-30 text-xs px-2.5 py-1.5 rounded-lg bg-slate-900/55 backdrop-blur-sm text-white shadow-lg"
       >
         🗺️ 行程信息
       </button>
@@ -71,16 +71,17 @@ export function TripInfoPanel({
   return (
     <div
       className={clsx(
-        "absolute left-16 top-3 z-30 bg-slate-950/95 backdrop-blur border border-slate-500/80 rounded-xl shadow-2xl text-slate-100 flex flex-col",
+        "absolute left-16 top-3 z-30 bg-slate-900/45 backdrop-blur-md rounded-xl shadow-lg text-white flex flex-col",
         compact ? "w-[250px] max-h-[75%]" : "w-[310px] max-h-[70%]"
       )}
+      style={{ textShadow: "0 1px 3px rgba(0,0,0,0.85)" }}
     >
-      <div className="flex items-start justify-between gap-2 px-3 py-2 border-b border-slate-700/70">
+      <div className="flex items-start justify-between gap-2 px-3 py-2">
         <div className="min-w-0">
-          <div className={clsx("font-semibold text-slate-100 truncate", compact ? "text-xs" : "text-sm")}>
+          <div className={clsx("font-semibold text-white truncate", compact ? "text-xs" : "text-sm")}>
             {title}
           </div>
-          <div className="text-[10px] text-slate-300 mt-0.5">
+          <div className="text-[10px] text-slate-100 mt-0.5">
             {dateOnly(startDate)} → {dateOnly(endDate)}
           </div>
         </div>
@@ -95,23 +96,23 @@ export function TripInfoPanel({
 
       <div className="px-3 py-2 pb-5 space-y-2 overflow-y-auto flex-1 min-h-0">
         <div className={clsx("grid gap-2", compact ? "grid-cols-2" : "grid-cols-2")}>
-          <div className="bg-slate-800/70 rounded-lg px-2 py-1.5">
-            <div className="text-[10px] text-slate-300">总天数</div>
-            <div className="text-sm font-semibold text-slate-100">{totalDays || "-"} 天</div>
+          <div className="bg-slate-900/25 rounded-lg px-2 py-1.5">
+            <div className="text-[10px] text-slate-100">总天数</div>
+            <div className="text-sm font-semibold text-white">{totalDays || "-"} 天</div>
           </div>
-          <div className="bg-slate-800/70 rounded-lg px-2 py-1.5">
-            <div className="text-[10px] text-slate-300">子行程</div>
-            <div className="text-sm font-semibold text-slate-100">{stops.length} 段</div>
+          <div className="bg-slate-900/25 rounded-lg px-2 py-1.5">
+            <div className="text-[10px] text-slate-100">子行程</div>
+            <div className="text-sm font-semibold text-white">{stops.length} 段</div>
           </div>
         </div>
 
-        <div className="text-[11px] leading-relaxed text-slate-400">
-          <div><span className="text-slate-300">起点：</span>{first ? displayName(first.name) : "-"}</div>
-          <div><span className="text-slate-300">终点：</span>{last ? displayName(last.name) : "-"}</div>
+        <div className="text-[11px] leading-relaxed text-slate-100">
+          <div><span className="text-slate-200">起点：</span>{first ? displayName(first.name) : "-"}</div>
+          <div><span className="text-slate-200">终点：</span>{last ? displayName(last.name) : "-"}</div>
         </div>
 
-        <div className="border-t border-slate-700/60 pt-2">
-          <div className="text-[10px] text-slate-300 mb-1">子行程</div>
+        <div className="border-t border-white/15 pt-2">
+          <div className="text-[10px] text-slate-100 mb-1">子行程</div>
           <div className="space-y-1">
             {stops.map((stop, i) => {
               const days = daysBetween(stop.start_date, stop.end_date);
@@ -124,13 +125,13 @@ export function TripInfoPanel({
                   onClick={() => onSelectStop(stop)}
                   className={clsx(
                     "w-full text-left flex items-start gap-2 px-2 py-1.5 rounded-lg transition-colors",
-                    active ? "bg-emerald-800/40 text-emerald-200" : "hover:bg-slate-800/80 text-slate-300"
+                    active ? "bg-emerald-700/35 text-emerald-100" : "hover:bg-slate-900/35 text-slate-100"
                   )}
                 >
-                  <span className="text-[10px] text-slate-300 w-5 flex-shrink-0 pt-0.5">{i + 1}</span>
+                  <span className="text-[10px] text-slate-100 w-5 flex-shrink-0 pt-0.5">{i + 1}</span>
                   <div className="min-w-0 flex-1">
-                    <div className="text-xs truncate text-slate-100">{displayName(stop.name)}</div>
-                    <div className="text-[10px] text-slate-300 flex items-center gap-1.5 mt-0.5">
+                    <div className="text-xs truncate text-white">{displayName(stop.name)}</div>
+                    <div className="text-[10px] text-slate-100 flex items-center gap-1.5 mt-0.5">
                       <span>{dateOnly(stop.start_date) || "-"} → {dateOnly(stop.end_date) || "-"}</span>
                       {days > 0 && <span>{days}天</span>}
                       {stop.count > 0 && <span>{stop.count}个文件</span>}
