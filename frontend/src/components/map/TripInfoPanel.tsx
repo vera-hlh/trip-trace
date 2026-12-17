@@ -13,6 +13,10 @@ interface TripRecordSummary {
   created_at: string;
 }
 
+function displayName(value: string): string {
+  return value.replace(/^\d+_/, "").replace(/_/g, " ");
+}
+
 function dateOnly(value: string | null | undefined): string {
   if (!value) return "";
   return value.slice(0, 10);
@@ -102,8 +106,8 @@ export function TripInfoPanel({
         </div>
 
         <div className="text-[11px] leading-relaxed text-slate-400">
-          <div><span className="text-slate-500">起点：</span>{first?.name || "-"}</div>
-          <div><span className="text-slate-500">终点：</span>{last?.name || "-"}</div>
+          <div><span className="text-slate-500">起点：</span>{first ? displayName(first.name) : "-"}</div>
+          <div><span className="text-slate-500">终点：</span>{last ? displayName(last.name) : "-"}</div>
         </div>
 
         <div className="border-t border-slate-700/60 pt-2">
@@ -125,7 +129,7 @@ export function TripInfoPanel({
                 >
                   <span className="text-[10px] text-slate-500 w-5 flex-shrink-0 pt-0.5">{i + 1}</span>
                   <div className="min-w-0 flex-1">
-                    <div className="text-xs truncate">{stop.name}</div>
+                    <div className="text-xs truncate">{displayName(stop.name)}</div>
                     <div className="text-[10px] text-slate-500 flex items-center gap-1.5 mt-0.5">
                       <span>{dateOnly(stop.start_date) || "-"} → {dateOnly(stop.end_date) || "-"}</span>
                       {days > 0 && <span>{days}天</span>}

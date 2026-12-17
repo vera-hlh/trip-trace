@@ -241,7 +241,7 @@ export default function MapPage() {
 
   const [videoOpen, setVideoOpen] = useState(false);
   const [videoRatio, setVideoRatio] = useState<"auto" | "16:9" | "9:16">("auto");
-  const [videoDuration, setVideoDuration] = useState(12);
+  const [videoDuration, setVideoDuration] = useState<"play" | number>("play");
   const [videoGenerating, setVideoGenerating] = useState(false);
   const [videoName, setVideoName] = useState("");
   const [videoFilePath, setVideoFilePath] = useState("");
@@ -398,7 +398,7 @@ export default function MapPage() {
       const params = new URLSearchParams({
         ratio: effectiveVideoRatio,
         style: style,
-        duration: String(videoDuration),
+        duration: String(videoDuration === "play" ? 12 : videoDuration),
       });
       if (selectedTripId != null) params.set("trip_record_id", String(selectedTripId));
       else if (sourceFolderPath) params.set("folder_path", sourceFolderPath);
@@ -456,8 +456,8 @@ export default function MapPage() {
 
   const captureVideo = async () => {
     const api = (window as any).electronAPI;
-    if (!api?.startCapture) {
-      setVideoError("录制当前播放仅支持 Electron 桌面应用");
+    if (!api?.startCapture || !api?.resizeWindow) {
+      setVideoError("录制当前播放需要重启 Electron（preload 未更新）");
       return;
     }
     if (!mapData || mapData.legs.length === 0) return;
@@ -487,6 +487,7 @@ export default function MapPage() {
       }
     } catch (e) {
       captureActiveRef.current = false;
+      console.error("capture map video failed:", e);
       setVideoError(`录制失败：${e}`);
     } finally {
       captureActiveRef.current = false;
@@ -823,8 +824,12 @@ export default function MapPage() {
                   </label>
                   <label className="text-slate-400">
                     时长
-                    <select value={videoDuration} onChange={(e) => setVideoDuration(Number(e.target.value))}
-                      className="mt-1 w-full bg-slate-800 border border-slate-600 rounded px-2 py-1.5 text-slate-200">
+                    <select
+                      value={String(videoDuration)}
+                      onChange={(e) => setVideoDuration(e.target.value === "play" ? "play" : Number(e.target.value))}
+                      className="mt-1 w-full bg-slate-800 border border-slate-600 rounded px-2 py-1.5 text-slate-200"
+                    >
+                      <option value="play">按播放路线（录制用）</option>
                       <option value={8}>8 秒</option>
                       <option value={12}>12 秒</option>
                       <option value={20}>20 秒</option>

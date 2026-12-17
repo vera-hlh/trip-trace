@@ -11,6 +11,7 @@ import logging
 import subprocess
 import time
 from pathlib import Path as _FilePath
+from types import SimpleNamespace
 
 from pydantic import BaseModel
 import math
@@ -219,7 +220,41 @@ async def get_map_config():
     }
 
 
-async def _record_files(db: AsyncSession, record: TripRecord) -> list[MediaFile]:
+_RECORD_FS_CACHE: dict[str, list] = {}
+
+
+def _scan_record_folder(root: str) -> list:
+    """旧旅迹数据库没有文件记录时，从归档目录现场读取元数据。"""
+    from app.services.metadata_service import extract_metadata, scan_folder
+
+    if root in _RECORD_FS_CACHE:
+        return _RECORD_FS_CACHE[root]
+    paths, _ = scan_folder(root)
+    rows = []
+    for path in paths:
+        data = extract_metadata(path)
+        if data is None:
+            continue
+        rows.append(SimpleNamespace(
+            id=None,
+            current_path=path,
+            original_path=path,
+            file_name=data.file_name,
+            file_type=data.file_type,
+            datetime_original=data.datetime_original.isoformat() if data.datetime_original else None,
+            latitude=data.latitude,
+            longitude=data.longitude,
+            has_gps=data.has_gps,
+            city="",
+            province="",
+            country="中国",
+            area_name="",
+        ))
+    _RECORD_FS_CACHE[root] = rows
+    return rows
+
+
+async def _record_files(db: AsyncSession, record: TripRecord) -> list:
     root = os.path.normpath(os.path.join(record.output_folder or "", record.big_trip_folder or ""))
     if not record.output_folder or not record.big_trip_folder:
         return []
@@ -229,7 +264,12 @@ async def _record_files(db: AsyncSession, record: TripRecord) -> list[MediaFile]
             MediaFile.original_path.like(f"{root}%"),
         )
     ).order_by(MediaFile.datetime_original)
-    return list((await db.execute(stmt)).scalars().all())
+    rows = list((await db.execute(stmt)).scalars().all())
+    if rows:
+        return rows
+    if os.path.isdir(root):
+        return await asyncio.to_thread(_scan_record_folder, root)
+    return []
 
 
 def _record_stops(record: TripRecord, files: list[MediaFile]) -> list[dict]:
@@ -242,8 +282,8 @@ def _record_stops(record: TripRecord, files: list[MediaFile]) -> list[dict]:
         path = f.current_path or f.original_path
         if not path:
             continue
-        rel = os.path.relpath(os.path.normpath(path), root)
-        folder = rel.split(os.sep)[0] if rel and rel != "." else "未分类"
+        parent = os.path.dirname(os.path.normpath(path))
+        folder = os.path.basename(parent) if parent else os.path.basename(root)
         groups.setdefault(folder, []).append(f)
 
     try:
@@ -613,6 +653,47 @@ async def get_map_photos(
         .order_by(MediaFile.datetime_original)
         .limit(limit)
     )
+    rows = list(result.scalars().all())
+
+    # 旧旅迹 DB 文件记录可能已被清理，但归档目录仍在：直接从目录补照片
+    if total == 0 and folder:
+        from app.services.metadata_service import scan_folder
+        def _scan() -> list[dict]:
+            found: list[dict] = []
+            seen: set[str] = set()
+            for raw in folder:
+                paths, _ = scan_folder(raw)
+                for path in paths:
+                    norm = os.path.normcase(os.path.normpath(path))
+                    if norm in seen or not os.path.isfile(path):
+                        continue
+                    seen.add(norm)
+                    ext = os.path.splitext(path)[1].lower()
+                    found.append({
+                        "id": len(found) + 1,
+                        "file_name": os.path.basename(path),
+                        "file_type": "video" if ext in {".mp4", ".mov", ".avi", ".mkv", ".m4v", ".webm"} else "photo",
+                        "original_path": path,
+                        "current_path": path,
+                        "datetime_original": None,
+                        "latitude": None,
+                        "longitude": None,
+                        "city": None,
+                        "province": None,
+                        "country": "中国",
+                        "area_name": "",
+                    })
+            return found
+        scanned = await asyncio.to_thread(_scan)
+        return {
+            "success": True,
+            "data": {
+                "city": city,
+                "area": area,
+                "total": len(scanned),
+                "files": scanned[:limit],
+            },
+        }
 
     return {
         "success": True,
@@ -635,7 +716,7 @@ async def get_map_photos(
                     "country": f.country,
                     "area_name": getattr(f, "area_name", "") or "",
                 }
-                for f in result.scalars().all()
+                for f in rows
             ],
         },
     }
