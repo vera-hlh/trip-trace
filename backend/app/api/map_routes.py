@@ -571,14 +571,28 @@ async def encode_video_frames(body: EncodeFramesRequest):
 
     def _encode() -> None:
         import imageio_ffmpeg
-        exe = imageio_ffmpeg.get_ffmpeg_exe()
-        cmd = [
-            exe, "-y", "-framerate", str(body.fps),
-            "-i", str(frames_dir / "frame_%05d.png"),
-            "-c:v", "libx264", "-pix_fmt", "yuv420p",
-            "-an", "-movflags", "+faststart", str(out),
-        ]
-        subprocess.run(cmd, check=True, capture_output=True, timeout=300)
+        from PIL import Image
+
+        with Image.open(frames[0]) as first:
+            width, height = first.size
+        # H.264 要求偶数尺寸；Electron/Windows 高 DPI 下可能出现奇数
+        width = max(2, width - (width % 2))
+        height = max(2, height - (height % 2))
+        writer = imageio_ffmpeg.write_frames(
+            str(out), size=(width, height), fps=body.fps,
+            codec="libx264", pix_fmt_out="yuv420p", bitrate="8M",
+            macro_block_size=1, output_params=["-movflags", "+faststart"],
+        )
+        writer.send(None)
+        try:
+            for frame_path in frames:
+                with Image.open(frame_path) as img:
+                    img = img.convert("RGB")
+                    if img.size != (width, height):
+                        img = img.resize((width, height), Image.LANCZOS)
+                    writer.send(img.tobytes())
+        finally:
+            writer.close()
 
     try:
         await asyncio.to_thread(_encode)
