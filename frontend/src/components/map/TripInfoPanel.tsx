@@ -22,6 +22,10 @@ function dateOnly(value: string | null | undefined): string {
   return value.slice(0, 10);
 }
 
+function shortDate(value: string | null | undefined): string {
+  return dateOnly(value).slice(5) || "-";
+}
+
 function daysBetween(start: string | null | undefined, end: string | null | undefined): number {
   if (!start || !end) return 0;
   try {
@@ -72,13 +76,13 @@ export function TripInfoPanel({
     <div
       className={clsx(
         "absolute left-16 top-3 z-30 bg-slate-900/45 backdrop-blur-md rounded-xl shadow-lg text-white flex flex-col",
-        compact ? "w-[250px] max-h-[75%]" : "w-[310px] max-h-[70%]"
+        compact ? "w-[210px] max-h-[75%]" : "w-[310px] max-h-[70%]"
       )}
       style={{ textShadow: "0 1px 3px rgba(0,0,0,0.85)" }}
     >
       <div className="flex items-start justify-between gap-2 px-3 py-2">
         <div className="min-w-0">
-          <div className={clsx("font-semibold text-white truncate", compact ? "text-xs" : "text-sm")}>
+          <div className={clsx("font-semibold text-white break-words leading-snug", compact ? "text-[11px]" : "text-sm")}>
             {title}
           </div>
           <div className="text-[10px] text-slate-100 mt-0.5">
@@ -131,11 +135,21 @@ export function TripInfoPanel({
                   <span className="text-[10px] text-slate-100 w-5 flex-shrink-0 pt-0.5">{i + 1}</span>
                   <div className="min-w-0 flex-1">
                     <div className="text-xs truncate text-white">{displayName(stop.name)}</div>
-                    <div className="text-[10px] text-slate-100 flex items-center gap-1.5 mt-0.5">
-                      <span>{dateOnly(stop.start_date) || "-"} → {dateOnly(stop.end_date) || "-"}</span>
-                      {days > 0 && <span>{days}天</span>}
-                      {stop.count > 0 && <span>{stop.count}个文件</span>}
-                    </div>
+                    {compact ? (
+                      <div className="text-[9px] text-slate-100 mt-0.5 leading-tight">
+                        <div className="whitespace-nowrap">
+                          {shortDate(stop.start_date)} → {shortDate(stop.end_date)}
+                          {days > 0 ? ` · ${days}天` : ""}
+                        </div>
+                        {stop.count > 0 && <div>{stop.count}个文件</div>}
+                      </div>
+                    ) : (
+                      <div className="text-[10px] text-slate-100 flex items-center gap-1.5 mt-0.5">
+                        <span>{dateOnly(stop.start_date) || "-"} → {dateOnly(stop.end_date) || "-"}</span>
+                        {days > 0 && <span>{days}天</span>}
+                        {stop.count > 0 && <span>{stop.count}个文件</span>}
+                      </div>
+                    )}
                   </div>
                   {incoming && (
                     <span title={TRANSPORT_LABELS[mode]} className="flex-shrink-0 pt-0.5">

@@ -544,10 +544,10 @@ export default function MapPage() {
 
   return (
     <div className="h-full flex flex-col">
-      <div className="flex items-center justify-between px-6 py-3 border-b border-slate-700/50 flex-shrink-0 bg-slate-900/60">
+      <div className="flex flex-col gap-2 px-6 py-3 border-b border-slate-700/50 flex-shrink-0 bg-slate-900/60">
         <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <h1 className="text-base font-bold text-slate-100">🗺️ 行程地图</h1>
+          <div className="flex items-center gap-2 flex-wrap min-w-0">
+            <h1 className="text-base font-bold text-slate-100 whitespace-nowrap flex-shrink-0">🗺️ 行程地图</h1>
             <select
               value={selectedTripId ?? ""}
               onChange={(e) => {
@@ -556,7 +556,7 @@ export default function MapPage() {
                 setSelectedTripId(e.target.value ? Number(e.target.value) : null);
               }}
               title="选择旅迹"
-              className="text-xs bg-slate-800 border border-slate-600 rounded px-2 py-1 text-slate-300 max-w-[280px]"
+              className="text-xs bg-slate-800 border border-slate-600 rounded px-2 py-1 text-slate-300 max-w-[420px] min-w-[180px] min-w-0"
             >
               {trips.map((trip) => (
                 <option key={trip.id} value={trip.id}>
@@ -572,7 +572,7 @@ export default function MapPage() {
               : (sourceFolderPath || "显示所有已扫描的 GPS 照片位置")}
           </p>
         </div>
-        <div className="flex items-center gap-2 flex-wrap justify-end">
+        <div className="flex items-center gap-2 flex-wrap">
           <div className="flex items-center gap-1 bg-slate-800/80 p-1 rounded-lg border border-slate-700">
             <ModePill active={provider === "gaode"} onClick={() => { setPlaying(false); setProvider("gaode"); }}>
               高德
@@ -845,11 +845,14 @@ export default function MapPage() {
 
                 {videoName ? (
                   <div className="space-y-3">
-                    <video
-                      controls
-                      className="w-full max-h-[55vh] bg-black rounded-lg"
-                      src={backendUrl(`/api/map/video/file?name=${encodeURIComponent(videoName)}`)}
-                    />
+                    <div className="flex justify-center bg-black rounded-lg p-1">
+                      <video
+                        controls
+                        playsInline
+                        className="max-w-full max-h-[55vh] rounded-lg"
+                        src={backendUrl(`/api/map/video/file?name=${encodeURIComponent(videoName)}`)}
+                      />
+                    </div>
                     <div className="flex gap-2 justify-end">
                       <button onClick={openVideo} className="text-xs px-3 py-1.5 rounded bg-slate-700 hover:bg-slate-600 text-slate-200">
                         📂 打开视频文件
