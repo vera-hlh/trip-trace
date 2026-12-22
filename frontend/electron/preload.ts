@@ -32,6 +32,15 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke("start-capture", options ?? {}),
 
   stopCapture: (): Promise<void> => ipcRenderer.invoke("stop-capture"),
+
+  captureReady: (): void => {
+    ipcRenderer.send("capture-ready");
+  },
+  onCaptureStart: (callback: () => void): (() => void) => {
+    const listener = () => callback();
+    ipcRenderer.on("capture-start", listener);
+    return () => ipcRenderer.removeListener("capture-start", listener);
+  },
 });
 
 // 类型声明，供 TypeScript 渲染进程代码提示
@@ -44,6 +53,8 @@ export type ElectronAPI = {
   restoreWindow: () => Promise<void>;
   startCapture: (options?: { fps?: number; maxMs?: number }) => Promise<any>;
   stopCapture: () => Promise<void>;
+  captureReady: () => void;
+  onCaptureStart: (callback: () => void) => () => void;
 };
 
 declare global {

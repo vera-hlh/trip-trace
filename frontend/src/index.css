@@ -54,7 +54,8 @@ body {
   display: flex;
   align-items: center;
   gap: 5px;
-  transform: translate(-18px, -18px);
+  width: 42px;
+  height: 42px;
   cursor: pointer;
   user-select: none;
   white-space: nowrap;
@@ -67,6 +68,10 @@ body {
   font-size: 15px; font-weight: 700;
 }
 .map-stop-label {
+  position: absolute;
+  left: calc(100% + 5px);
+  top: 50%;
+  transform: translateY(-50%);
   background: rgba(255,255,255,0.94); color: #1e293b;
   border: 1px solid rgba(148,163,184,0.7); border-radius: 7px;
   padding: 3px 7px; font-size: 12px; font-weight: 600;

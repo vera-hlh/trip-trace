@@ -32,6 +32,8 @@ function PageRouter() {
 }
 
 function App() {
+  const isMapExport = new URLSearchParams(window.location.search).get("mapExport") === "1";
+  if (isMapExport) return <MapPage />;
   return (
     <Layout>
       <PageRouter />

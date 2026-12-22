@@ -22,9 +22,25 @@ import { TripInfoPanel } from "@/components/map/TripInfoPanel";
 import clsx from "clsx";
 
 const THUMB_WIDTH = 160;
+const INITIAL_QUERY = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : new URLSearchParams();
+const INITIAL_EXPORT = INITIAL_QUERY.get("mapExport") === "1";
 
 function chooseVideoRatio(data: MapData | null): "16:9" | "9:16" {
   if (!data || data.stops.length === 0) return "16:9";
+  // 只要有一条明显的横向行程，就优先横屏；否则南北向长线才用竖屏。
+  // 这样像“湖南—宜昌—湖南”这种两端横向、连接段纵向的路线不会被迫竖屏。
+  const hasHorizontalLeg = data.legs.some((leg) => {
+    if (leg.distance_km < 15 || leg.points.length < 2) return false;
+    const lats = leg.points.map((p) => p[0]);
+    const lons = leg.points.map((p) => p[1]);
+    const latSpan = Math.max(...lats) - Math.min(...lats);
+    const lonSpan = Math.max(...lons) - Math.min(...lons);
+    const midLat = (Math.max(...lats) + Math.min(...lats)) / 2;
+    const screenWidth = lonSpan * Math.cos((midLat * Math.PI) / 180);
+    return screenWidth > latSpan * 1.25;
+  });
+  if (hasHorizontalLeg) return "16:9";
+
   const points = [
     ...data.stops.map((s) => [s.lat, s.lon] as [number, number]),
     ...data.legs.flatMap((l) => l.points),
@@ -218,8 +234,8 @@ export default function MapPage() {
   const [mapData, setMapData] = useState<MapData | null>(null);
   const [mapLoading, setMapLoading] = useState(true);
   const [mapError, setMapError] = useState("");
-  const [provider, setProvider] = useState<MapProvider>("gaode");
-  const [style, setStyle] = useState<MapStyle>("hand");
+  const [provider, setProvider] = useState<MapProvider>(INITIAL_QUERY.get("provider") === "osm" ? "osm" : "gaode");
+  const [style, setStyle] = useState<MapStyle>(INITIAL_QUERY.get("style") === "original" ? "original" : "hand");
   const [amapKey, setAmapKey] = useState("");
   const [amapSecurityCode, setAmapSecurityCode] = useState("");
   const [configLoaded, setConfigLoaded] = useState(false);
@@ -229,28 +245,41 @@ export default function MapPage() {
   const [photosTotal, setPhotosTotal] = useState(0);
   const [photosLoading, setPhotosLoading] = useState(false);
 
-  const [routeStyle, setRouteStyle] = useState<RouteStyle>("road");
+  const [routeStyle, setRouteStyle] = useState<RouteStyle>(() => {
+    const value = INITIAL_QUERY.get("routeStyle");
+    return value === "overview-straight" || value === "overview-arc" ? value : "road";
+  });
   const [transportOverrides, setTransportOverrides] = useState<Record<string, TransportMode>>({});
   const [transportLoadedKey, setTransportLoadedKey] = useState("");
   const [playing, setPlaying] = useState(false);
-  const [playMode, setPlayMode] = useState<"standard" | "flash">("standard");
+  const [playMode, setPlayMode] = useState<"standard" | "flash">(INITIAL_QUERY.get("playMode") === "flash" ? "flash" : "standard");
   const [playToken, setPlayToken] = useState(0);
-  const [playSpeed, setPlaySpeed] = useState(1);
+  const [playSpeed, setPlaySpeed] = useState(() => {
+    const value = Number(INITIAL_QUERY.get("playSpeed"));
+    return Number.isFinite(value) && value > 0 ? value : 1;
+  });
   const [showHelp, setShowHelp] = useState(true);
   const [showModes, setShowModes] = useState(false);
 
   const [videoOpen, setVideoOpen] = useState(false);
-  const [videoRatio, setVideoRatio] = useState<"auto" | "16:9" | "9:16">("auto");
+  const [videoRatio, setVideoRatio] = useState<"auto" | "16:9" | "9:16">(() => {
+    const value = INITIAL_QUERY.get("ratio");
+    return value === "16:9" || value === "9:16" ? value : "auto";
+  });
   const [videoDuration, setVideoDuration] = useState<"play" | number>("play");
   const [videoGenerating, setVideoGenerating] = useState(false);
   const [videoName, setVideoName] = useState("");
   const [videoFilePath, setVideoFilePath] = useState("");
   const [videoError, setVideoError] = useState("");
-  const [exportMode, setExportMode] = useState(false);
+  const [exportMode, setExportMode] = useState(INITIAL_EXPORT);
   const [trips, setTrips] = useState<TripRecordSummary[]>([]);
   const [tripsLoaded, setTripsLoaded] = useState(false);
-  const [selectedTripId, setSelectedTripId] = useState<number | null>(null);
+  const [selectedTripId, setSelectedTripId] = useState<number | null>(() => {
+    const value = INITIAL_QUERY.get("trip_record_id");
+    return value ? Number(value) : null;
+  });
   const captureActiveRef = useRef(false);
+  const exportReadyRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -259,7 +288,7 @@ export default function MapPage() {
         if (cancelled) return;
         const rows: TripRecordSummary[] = json.success ? (json.data.records || []) : [];
         setTrips(rows);
-        setSelectedTripId(rows[0]?.id ?? null);
+        setSelectedTripId((prev) => prev ?? rows[0]?.id ?? null);
       })
       .catch(() => {})
       .finally(() => { if (!cancelled) setTripsLoaded(true); });
@@ -295,6 +324,19 @@ export default function MapPage() {
     setMapExportMode(exportMode);
     return () => setMapExportMode(false);
   }, [exportMode, setMapExportMode]);
+
+  useEffect(() => {
+    if (!exportMode || !mapData || mapData.legs.length === 0 || exportReadyRef.current) return;
+    const api = (window as any).electronAPI;
+    if (!api?.captureReady || !api?.onCaptureStart) return;
+    exportReadyRef.current = true;
+    const off = api.onCaptureStart(() => {
+      setPlaying(true);
+      setPlayToken((v) => v + 1);
+    });
+    api.captureReady();
+    return () => off?.();
+  }, [exportMode, mapData]);
 
   useEffect(() => {
     let cancelled = false;
@@ -448,15 +490,15 @@ export default function MapPage() {
 
   const handlePlaybackDone = useCallback(() => {
     setPlaying(false);
-    if (captureActiveRef.current) {
+    if (captureActiveRef.current || exportMode) {
       captureActiveRef.current = false;
       (window as any).electronAPI?.stopCapture?.();
     }
-  }, []);
+  }, [exportMode]);
 
   const captureVideo = async () => {
     const api = (window as any).electronAPI;
-    if (!api?.startCapture || !api?.resizeWindow) {
+    if (!api?.startCapture) {
       setVideoError("录制当前播放需要重启 Electron（preload 未更新）");
       return;
     }
@@ -467,18 +509,17 @@ export default function MapPage() {
     setVideoFilePath("");
     setVideoGenerating(true);
     try {
-      const size = effectiveVideoRatio === "16:9"
-        ? { width: 1280, height: 720 }
-        : { width: 540, height: 960 };
-      await api.resizeWindow(size);
-      setExportMode(true);
-      await new Promise((r) => setTimeout(r, 700));
-
-      captureActiveRef.current = true;
-      const capturePromise = api.startCapture({ fps: 30, maxMs: 60000 });
-      startPlay();
-      const res = await capturePromise;
-      captureActiveRef.current = false;
+      const res = await api.startCapture({
+        fps: 30,
+        maxMs: 60000,
+        tripRecordId: selectedTripId,
+        ratio: effectiveVideoRatio,
+        provider,
+        style,
+        routeStyle,
+        playMode,
+        playSpeed,
+      });
       if (res?.success) {
         setVideoName(res.data.name);
         setVideoFilePath(res.data.path || "");
@@ -486,15 +527,10 @@ export default function MapPage() {
         setVideoError(res?.detail || "录制失败");
       }
     } catch (e) {
-      captureActiveRef.current = false;
       console.error("capture map video failed:", e);
       setVideoError(`录制失败：${e}`);
     } finally {
-      captureActiveRef.current = false;
-      setPlaying(false);
-      setExportMode(false);
       setVideoGenerating(false);
-      try { await api.restoreWindow(); } catch { /* noop */ }
     }
   };
 

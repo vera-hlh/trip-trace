@@ -193,43 +193,108 @@ ipcMain.handle("restore-window", async () => {
   exportWindowState = null;
 });
 
-// 录制当前窗口画面：PNG 帧 → 后端 ffmpeg 编码 MP4
-ipcMain.handle("start-capture", async (_event, options: { fps?: number; maxMs?: number } = {}) => {
+function waitForCaptureReady(timeoutMs = 60000): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      ipcMain.removeListener("capture-ready", onReady);
+      reject(new Error("录制页面加载超时"));
+    }, timeoutMs);
+    const onReady = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    ipcMain.once("capture-ready", onReady);
+  });
+}
+
+// 在独立录制窗口里抓帧；主窗口保持不变
+ipcMain.handle("start-capture", async (_event, options: {
+  fps?: number; maxMs?: number; tripRecordId?: number | null;
+  ratio?: string; provider?: string; style?: string; routeStyle?: string;
+  playMode?: string; playSpeed?: number;
+} = {}) => {
   if (!mainWindow) throw new Error("窗口未就绪");
   const fps = options.fps ?? 30;
   const maxMs = options.maxMs ?? 60000;
-  const win = mainWindow;
-  const [width, height] = win.getContentSize();
-  const framesDir = mkdtempSync(join(tmpdir(), "triptrace-capture-"));
-  captureSession = { stop: false };
-  const started = Date.now();
-  let index = 0;
-  let stop = false;
-  try {
-    while (!stop && Date.now() - started < maxMs) {
-      const frameStart = Date.now();
-      const image = await win.webContents.capturePage({ x: 0, y: 0, width, height });
-      writeFileSync(
-        join(framesDir, `frame_${String(index).padStart(5, "0")}.png`),
-        image.toPNG()
-      );
-      index++;
-      stop = captureSession?.stop ?? false;
-      const wait = Math.max(0, Math.round(1000 / fps) - (Date.now() - frameStart));
-      if (wait > 0 && !stop) await new Promise((r) => setTimeout(r, wait));
-    }
-  } finally {
-    captureSession = null;
-  }
+  const ratio = options.ratio === "9:16" ? "9:16" : "16:9";
+  const width = ratio === "9:16" ? 540 : 1280;
+  const height = ratio === "9:16" ? 960 : 720;
+  const query = new URLSearchParams();
+  query.set("mapExport", "1");
+  query.set("ratio", ratio);
+  if (options.tripRecordId != null) query.set("trip_record_id", String(options.tripRecordId));
+  if (options.provider) query.set("provider", options.provider);
+  if (options.style) query.set("style", options.style);
+  if (options.routeStyle) query.set("routeStyle", options.routeStyle);
+  if (options.playMode) query.set("playMode", options.playMode);
+  if (options.playSpeed) query.set("playSpeed", String(options.playSpeed));
 
-  if (index < 2) {
+  const readyPromise = waitForCaptureReady();
+  const child = new BrowserWindow({
+    width, height, minWidth: 320, minHeight: 320,
+    parent: mainWindow, modal: false, show: true,
+    title: "旅迹 · 正在录制地图视频",
+    backgroundColor: "#0f172a",
+    webPreferences: {
+      preload: join(__dirname, "preload.js"),
+      nodeIntegration: false,
+      contextIsolation: true,
+      webSecurity: false,
+    },
+  });
+
+  let framesDir = "";
+  try {
+    if (app.isPackaged) {
+      await child.loadFile(join(__dirname, "../dist/index.html"), {
+        query: Object.fromEntries(query.entries()),
+      });
+    } else {
+      await child.loadURL(`http://localhost:5173/?${query.toString()}`);
+    }
+    await readyPromise;
+
+    framesDir = mkdtempSync(join(tmpdir(), "triptrace-capture-"));
+    captureSession = { stop: false };
+    const started = Date.now();
+    let index = 0;
+    let stop = false;
+    const loop = (async () => {
+      try {
+        while (!stop && Date.now() - started < maxMs) {
+          const frameStart = Date.now();
+          const [w, h] = child.getContentSize();
+          const image = await child.webContents.capturePage({ x: 0, y: 0, width: w, height: h });
+          writeFileSync(
+            join(framesDir, `frame_${String(index).padStart(5, "0")}.png`),
+            image.toPNG()
+          );
+          index++;
+          stop = captureSession?.stop ?? false;
+          const wait = Math.max(0, Math.round(1000 / fps) - (Date.now() - frameStart));
+          if (wait > 0 && !stop) await new Promise((r) => setTimeout(r, wait));
+        }
+      } finally {
+        captureSession = null;
+      }
+    })();
+
+    child.webContents.send("capture-start");
+    await loop;
+
+    if (index < 2) throw new Error("没有采集到有效帧");
+    if (child.isDestroyed()) throw new Error("录制窗口已关闭");
+    child.close();
+    const encoded = await postJson("/api/map/video/encode", { frames_dir: framesDir, fps });
     rmSync(framesDir, { recursive: true, force: true });
-    throw new Error("没有采集到有效帧");
+    framesDir = "";
+    if (!encoded?.success) throw new Error(encoded?.detail || "视频编码失败");
+    return encoded;
+  } finally {
+    if (framesDir) rmSync(framesDir, { recursive: true, force: true });
+    if (!child.isDestroyed()) child.destroy();
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.focus();
   }
-  const encoded = await postJson("/api/map/video/encode", { frames_dir: framesDir, fps });
-  rmSync(framesDir, { recursive: true, force: true });
-  if (!encoded?.success) throw new Error(encoded?.detail || "视频编码失败");
-  return encoded;
 });
 
 ipcMain.handle("stop-capture", async () => {

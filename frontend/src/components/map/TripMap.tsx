@@ -400,8 +400,8 @@ export function TripMap({
           icon: L.divIcon({
             className: "map-stop-icon",
             html: stopHtml(stop, index, hand, stop.id === activeStopId, stopColors[index]),
-            iconSize: undefined,
-            iconAnchor: [18, 18],
+            iconSize: [42, 42],
+            iconAnchor: [21, 21],
           }),
           title: stop.name,
         }).addTo(map);
