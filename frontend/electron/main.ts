@@ -2,7 +2,7 @@ import { app, BrowserWindow, ipcMain, dialog, shell, screen } from "electron";
 import { join, dirname } from "path";
 import { mkdirSync, writeFileSync, mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
-import { spawn, ChildProcess } from "child_process";
+import { spawn, execFileSync, ChildProcess } from "child_process";
 import http from "http";
 
 let mainWindow: BrowserWindow | null = null;
@@ -79,6 +79,7 @@ function startBackend() {
       TRIPRACE_ENV_FILE: envFile,
     },
     detached: false,
+    windowsHide: true,
   });
 
   backendProcess.stdout?.on("data", (d: Buffer) =>
@@ -90,6 +91,22 @@ function startBackend() {
   backendProcess.on("exit", (code, signal) =>
     console.log(`[Backend] 进程退出 code=${code} signal=${signal}`)
   );
+}
+
+function stopBackend() {
+  if (!backendProcess || backendProcess.killed) return;
+  const pid = backendProcess.pid;
+  try {
+    if (process.platform === "win32" && pid) {
+      execFileSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore" });
+    } else {
+      backendProcess.kill();
+    }
+  } catch {
+    try { backendProcess.kill(); } catch { /* noop */ }
+  }
+  backendProcess = null;
+  console.log("[Electron] 已终止后端子进程");
 }
 
 // ── 创建主窗口 ────────────────────────────────────────────────
@@ -358,16 +375,10 @@ app.whenReady().then(async () => {
 });
 
 app.on("window-all-closed", () => {
-  // 终止后端子进程
-  if (backendProcess && !backendProcess.killed) {
-    backendProcess.kill();
-    console.log("[Electron] 已终止后端子进程");
-  }
+  stopBackend();
   if (process.platform !== "darwin") app.quit();
 });
 
 app.on("before-quit", () => {
-  if (backendProcess && !backendProcess.killed) {
-    backendProcess.kill();
-  }
+  stopBackend();
 });

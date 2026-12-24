@@ -32,7 +32,7 @@ def _env_files() -> tuple[str, ...]:
 
 class Settings(BaseSettings):
     app_name: str = "TripTrace"
-    app_version: str = "0.1.0"
+    app_version: str = "1.0.0"
     backend_port: int = 17890
 
     # 数据库（实际路径由 core.database.resolve_db_path 决定）

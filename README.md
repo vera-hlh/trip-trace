@@ -103,6 +103,30 @@ cd backend
 .venv\Scripts\python.exe -m pytest tests -q
 ```
 
+### 打包 Windows 安装包
+
+先打包后端和安装包；安装包输出到根目录 `dist/`：
+
+```powershell
+# 后端 exe（输出 backend\dist\trip-trace-backend.exe）
+cd backend
+.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.venv\Scripts\python.exe -m PyInstaller --noconfirm trip-trace-backend.spec
+
+# Electron + NSIS 安装包（自动执行前端 build）
+cd ..\frontend
+npm ci
+npm run package
+```
+
+产物示例：
+
+```text
+dist\TripTrace Setup 1.0.0.exe
+```
+
+安装包会把后端 exe 放进 `resources/backend/`，数据库仍位于 `%APPDATA%\TripTrace\triprace.sqlite`，升级/重装不会清空用户数据。
+
 ---
 
 ## 文档
@@ -129,7 +153,7 @@ cd backend
 
 ## 开发状态
 
-**v0.8.0 原型 / v1.0 开发中**（最后代码提交：2026-07-13；2026-11 起恢复维护）
+**v1.0.0 发布准备中**（2026-12）
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|

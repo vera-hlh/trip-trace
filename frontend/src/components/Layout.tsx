@@ -74,7 +74,7 @@ function Sidebar() {
             {backendReady ? "后端已连接" : "后端未连接"}
           </span>
         </div>
-        <div className="text-xs text-slate-600 mt-1">v0.8.0 · Phase 4</div>
+        <div className="text-xs text-slate-600 mt-1">v1.0.0</div>
       </div>
     </aside>
   );

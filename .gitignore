@@ -11,6 +11,7 @@ backend/*.egg-info/
 backend/dist/
 backend/build/
 backend/*.spec
+!backend/trip-trace-backend.spec
 backend/.env
 
 # ==============================

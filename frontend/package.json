@@ -1,13 +1,13 @@
 {
   "name": "trip-trace",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "旅迹 · TripTrace - 旅行照片智能归档工具",
   "main": "dist-electron/main.js",
   "scripts": {
     "dev": "vite",
     "dev:renderer": "vite --mode renderer",
     "build": "vite build",
-    "package": "electron-builder",
+    "package": "npm run build && electron-builder",
     "preview": "vite preview"
   },
   "keywords": [

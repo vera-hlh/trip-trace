@@ -25,7 +25,7 @@ configure_logging()
 app = FastAPI(
     title="TripTrace API",
     description="旅迹 · TripTrace 桌面工具后端 API",
-    version="0.1.0",
+    version="1.0.0",
 )
 
 # CORS 配置（允许 Electron 渲染进程访问）
