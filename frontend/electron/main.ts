@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, shell } from "electron";
+import { app, BrowserWindow, ipcMain, dialog, shell, screen } from "electron";
 import { join, dirname } from "path";
 import { mkdirSync, writeFileSync, mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
@@ -215,10 +215,18 @@ ipcMain.handle("start-capture", async (_event, options: {
 } = {}) => {
   if (!mainWindow) throw new Error("窗口未就绪");
   const fps = options.fps ?? 30;
-  const maxMs = options.maxMs ?? 60000;
+  const maxMs = options.maxMs ?? 180000;
   const ratio = options.ratio === "9:16" ? "9:16" : "16:9";
-  const width = ratio === "9:16" ? 540 : 1280;
-  const height = ratio === "9:16" ? 960 : 720;
+  const area = screen.getPrimaryDisplay().workAreaSize;
+  let width: number;
+  let height: number;
+  if (ratio === "9:16") {
+    height = Math.max(480, area.height);
+    width = Math.round((height * 9) / 16);
+  } else {
+    width = Math.max(640, area.width);
+    height = Math.round((width * 9) / 16);
+  }
   const query = new URLSearchParams();
   query.set("mapExport", "1");
   query.set("ratio", ratio);
@@ -259,6 +267,8 @@ ipcMain.handle("start-capture", async (_event, options: {
     const started = Date.now();
     let index = 0;
     let stop = false;
+    let elapsedSec = 0;
+    let actualFps = fps;
     const loop = (async () => {
       try {
         while (!stop && Date.now() - started < maxMs) {
@@ -266,8 +276,8 @@ ipcMain.handle("start-capture", async (_event, options: {
           const [w, h] = child.getContentSize();
           const image = await child.webContents.capturePage({ x: 0, y: 0, width: w, height: h });
           writeFileSync(
-            join(framesDir, `frame_${String(index).padStart(5, "0")}.png`),
-            image.toPNG()
+            join(framesDir, `frame_${String(index).padStart(5, "0")}.jpg`),
+            image.toJPEG(92)
           );
           index++;
           stop = captureSession?.stop ?? false;
@@ -284,12 +294,21 @@ ipcMain.handle("start-capture", async (_event, options: {
 
     if (index < 2) throw new Error("没有采集到有效帧");
     if (child.isDestroyed()) throw new Error("录制窗口已关闭");
+    elapsedSec = Math.max(0.001, (Date.now() - started) / 1000);
+    actualFps = Math.max(0.1, Math.min(fps, index / elapsedSec));
+    console.log(`[capture] frames=${index} elapsed=${elapsedSec.toFixed(2)}s effectiveFps=${actualFps.toFixed(2)}`);
     child.close();
-    const encoded = await postJson("/api/map/video/encode", { frames_dir: framesDir, fps });
+    const encoded = await postJson("/api/map/video/encode", { frames_dir: framesDir, fps: actualFps });
     rmSync(framesDir, { recursive: true, force: true });
     framesDir = "";
     if (!encoded?.success) throw new Error(encoded?.detail || "视频编码失败");
-    return encoded;
+    return {
+      ...encoded,
+      data: {
+        ...encoded.data,
+        stats: { frames: index, elapsedSec, fps: actualFps },
+      },
+    };
   } finally {
     if (framesDir) rmSync(framesDir, { recursive: true, force: true });
     if (!child.isDestroyed()) child.destroy();

@@ -271,6 +271,7 @@ export default function MapPage() {
   const [videoName, setVideoName] = useState("");
   const [videoFilePath, setVideoFilePath] = useState("");
   const [videoError, setVideoError] = useState("");
+  const [videoStats, setVideoStats] = useState("");
   const [exportMode, setExportMode] = useState(INITIAL_EXPORT);
   const [trips, setTrips] = useState<TripRecordSummary[]>([]);
   const [tripsLoaded, setTripsLoaded] = useState(false);
@@ -507,11 +508,12 @@ export default function MapPage() {
     setVideoError("");
     setVideoName("");
     setVideoFilePath("");
+    setVideoStats("");
     setVideoGenerating(true);
     try {
       const res = await api.startCapture({
         fps: 30,
-        maxMs: 60000,
+        maxMs: 180000,
         tripRecordId: selectedTripId,
         ratio: effectiveVideoRatio,
         provider,
@@ -523,6 +525,12 @@ export default function MapPage() {
       if (res?.success) {
         setVideoName(res.data.name);
         setVideoFilePath(res.data.path || "");
+        const stats = res.data.stats;
+        if (stats) {
+          setVideoStats(
+            `录制统计：${stats.frames} 帧 / 实际 ${Number(stats.elapsedSec).toFixed(2)} 秒 / ${Number(stats.fps).toFixed(2)} fps`
+          );
+        }
       } else {
         setVideoError(res?.detail || "录制失败");
       }
@@ -889,6 +897,7 @@ export default function MapPage() {
                         src={backendUrl(`/api/map/video/file?name=${encodeURIComponent(videoName)}`)}
                       />
                     </div>
+                    {videoStats && <div className="text-[11px] text-slate-400 text-center">{videoStats}</div>}
                     <div className="flex gap-2 justify-end">
                       <button onClick={openVideo} className="text-xs px-3 py-1.5 rounded bg-slate-700 hover:bg-slate-600 text-slate-200">
                         📂 打开视频文件

@@ -552,16 +552,19 @@ async def get_map_video(name: str = Query(..., description="视频文件名")):
 
 class EncodeFramesRequest(BaseModel):
     frames_dir: str
-    fps: int = 30
+    fps: float = 30
 
 
 @router.post("/map/video/encode")
 async def encode_video_frames(body: EncodeFramesRequest):
-    """把 Electron capturePage 生成的 PNG 序列编码成 MP4。"""
+    """把 Electron capturePage 生成的帧序列编码成 MP4。"""
     frames_dir = _FilePath(body.frames_dir)
     if not frames_dir.is_dir():
         raise HTTPException(status_code=400, detail="帧目录不存在")
-    frames = sorted(frames_dir.glob("frame_*.png"))
+    frames = sorted(
+        p for p in frames_dir.iterdir()
+        if p.is_file() and p.name.startswith("frame_") and p.suffix.lower() in {".jpg", ".jpeg", ".png"}
+    )
     if len(frames) < 2:
         raise HTTPException(status_code=400, detail="帧数量不足")
 
@@ -578,19 +581,26 @@ async def encode_video_frames(body: EncodeFramesRequest):
         # H.264 要求偶数尺寸；Electron/Windows 高 DPI 下可能出现奇数
         width = max(2, width - (width % 2))
         height = max(2, height - (height % 2))
+        # 抓帧速度可能低于 30fps（高分辨率、截图耗时），但视频时长必须按真实录制时间。
+        # 按实际 fps 把每帧重复到 30fps，保证时长不被压缩。
+        target_fps = 30.0
+        ratio = max(1.0, target_fps / max(0.1, body.fps))
         writer = imageio_ffmpeg.write_frames(
-            str(out), size=(width, height), fps=body.fps,
+            str(out), size=(width, height), fps=target_fps,
             codec="libx264", pix_fmt_out="yuv420p", bitrate="8M",
             macro_block_size=1, output_params=["-movflags", "+faststart"],
         )
         writer.send(None)
         try:
-            for frame_path in frames:
+            for i, frame_path in enumerate(frames):
                 with Image.open(frame_path) as img:
                     img = img.convert("RGB")
                     if img.size != (width, height):
                         img = img.resize((width, height), Image.LANCZOS)
-                    writer.send(img.tobytes())
+                    repeats = max(1, int(round((i + 1) * ratio)) - int(round(i * ratio)))
+                    data = img.tobytes()
+                    for _ in range(repeats):
+                        writer.send(data)
         finally:
             writer.close()
 
