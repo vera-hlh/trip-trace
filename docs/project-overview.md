@@ -50,7 +50,7 @@ backend/
     api/        接口层：health, scan, trips, archive, map_routes, media, video, config, trip_records
     core/       database.py（引擎/会话/迁移）、config.py（settings 读 .env）
     models/     file.py, trip.py, cache.py, archive_log.py, trip_record.py
-    services/   metadata_service, geocode_service, archive_service, remark_service, map_service, video_service, timezone_utils
+    services/   metadata_service, geocode_service, archive_service, remark_service, map_service, timezone_utils
     main.py     应用入口 + 路由注册
   tests/        单元测试
 frontend/

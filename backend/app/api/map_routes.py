@@ -506,40 +506,7 @@ async def get_map_data(
     }
 
 
-# ── 地图视频（M9）────────────────────────────────────────────
-
-@router.post("/map/video")
-async def create_map_video(
-    folder_path: str | None = Query(None, description="可选：只导出该文件夹的照片"),
-    ratio: str = Query("16:9", pattern="^(16:9|9:16)$"),
-    style: str = Query("hand", pattern="^(hand|original)$"),
-    duration: int = Query(12, ge=6, le=30),
-    db: AsyncSession = Depends(get_db),
-    trip_record_id: int | None = Query(None, description="可选：按已归档旅迹导出"),
-):
-    data = await get_map_data(folder_path, db, trip_record_id)
-    if not data.get("success") or not data.get("data", {}).get("stops"):
-        raise HTTPException(status_code=400, detail="没有可导出的路线")
-
-    from app.services.video_service import generate_map_video
-    title = os.path.basename((folder_path or "我的旅行").rstrip("\\/")) or "我的旅行"
-    try:
-        path = await generate_map_video(data["data"], ratio, style, duration, title)
-    except Exception as exc:
-        logger.exception("生成地图视频失败")
-        raise HTTPException(status_code=500, detail=f"生成视频失败: {exc}")
-    name = os.path.basename(path)
-    return {
-        "success": True,
-        "data": {
-            "name": name,
-            "path": path,
-            "ratio": ratio,
-            "duration": duration,
-            "url": f"/api/map/video/file?name={name}",
-        },
-    }
-
+# ── 地图视频录制（M9）────────────────────────────────────────
 
 @router.get("/map/video/file")
 async def get_map_video(name: str = Query(..., description="视频文件名")):

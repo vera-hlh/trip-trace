@@ -8,7 +8,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAppStore } from "@/store/appStore";
-import { apiGet, apiPost, backendUrl } from "@/api/backend";
+import { apiGet, backendUrl } from "@/api/backend";
 import {
   TripMap,
   type MapData,
@@ -266,7 +266,6 @@ export default function MapPage() {
     const value = INITIAL_QUERY.get("ratio");
     return value === "16:9" || value === "9:16" ? value : "auto";
   });
-  const [videoDuration, setVideoDuration] = useState<"play" | number>("play");
   const [videoGenerating, setVideoGenerating] = useState(false);
   const [videoName, setVideoName] = useState("");
   const [videoFilePath, setVideoFilePath] = useState("");
@@ -430,34 +429,6 @@ export default function MapPage() {
   const handleMapError = useCallback((msg: string) => {
     setMapError(msg);
   }, []);
-
-  const generateVideo = async () => {
-    if (!mapData || mapData.legs.length === 0) return;
-    setVideoGenerating(true);
-    setVideoError("");
-    setVideoName("");
-    setVideoFilePath("");
-    try {
-      const params = new URLSearchParams({
-        ratio: effectiveVideoRatio,
-        style: style,
-        duration: String(videoDuration === "play" ? 12 : videoDuration),
-      });
-      if (selectedTripId != null) params.set("trip_record_id", String(selectedTripId));
-      else if (sourceFolderPath) params.set("folder_path", sourceFolderPath);
-      const json = await apiPost<any>(`/api/map/video?${params}`);
-      if (json.success) {
-        setVideoName(json.data.name);
-        setVideoFilePath(json.data.path || "");
-      } else {
-        setVideoError(json.error || json.detail || "视频生成失败");
-      }
-    } catch (e) {
-      setVideoError(`视频生成失败：${e}`);
-    } finally {
-      setVideoGenerating(false);
-    }
-  };
 
   const openVideo = () => {
     if (!videoName) return;
@@ -850,13 +821,13 @@ export default function MapPage() {
               <div className="bg-slate-900 border border-slate-600 rounded-xl w-full max-w-3xl p-5" onClick={(e) => e.stopPropagation()}>
                 <div className="flex items-center justify-between mb-3">
                   <div>
-                    <h3 className="text-sm font-semibold text-slate-100">🎬 导出地图视频</h3>
+                    <h3 className="text-sm font-semibold text-slate-100">🎬 录制地图视频</h3>
                     <p className="text-xs text-slate-500 mt-0.5">MP4 / H.264 / 30fps / 无音频</p>
                   </div>
                   <button onClick={() => !videoGenerating && setVideoOpen(false)} className="text-slate-400 hover:text-white text-xl">✕</button>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3 mb-4 text-xs">
+                <div className="mb-4 text-xs">
                   <label className="text-slate-400">
                     画幅
                     <select value={videoRatio} onChange={(e) => setVideoRatio(e.target.value as "auto" | "16:9" | "9:16")}
@@ -866,23 +837,10 @@ export default function MapPage() {
                       <option value="9:16">9:16 竖屏</option>
                     </select>
                   </label>
-                  <label className="text-slate-400">
-                    时长
-                    <select
-                      value={String(videoDuration)}
-                      onChange={(e) => setVideoDuration(e.target.value === "play" ? "play" : Number(e.target.value))}
-                      className="mt-1 w-full bg-slate-800 border border-slate-600 rounded px-2 py-1.5 text-slate-200"
-                    >
-                      <option value="play">按播放路线（录制用）</option>
-                      <option value={8}>8 秒</option>
-                      <option value={12}>12 秒</option>
-                      <option value={20}>20 秒</option>
-                    </select>
-                  </label>
                 </div>
 
                 <p className="text-[11px] text-slate-500 mb-3">
-                  录制当前播放按实际播放长度；上方 8/12/20 秒只用于静态视频。自动画幅按路线的横/纵向占比选择，地图内部保持等比，不会被拉伸。
+                  录制当前播放时按地图实际播放长度录制，不裁剪；自动画幅按路线横纵比选择，地图内部保持等比，不会被拉伸。
                 </p>
 
                 {videoError && <div className="text-xs text-red-400 mb-2">{videoError}</div>}
@@ -906,7 +864,7 @@ export default function MapPage() {
                   </div>
                 ) : (
                   <div className="h-48 rounded-lg bg-slate-800/60 border border-slate-700 flex items-center justify-center text-slate-500 text-sm">
-                    {videoGenerating ? "正在渲染视频，约 10–60 秒..." : "选择画幅和时长后生成"}
+                    {videoGenerating ? "正在录制，播放结束后自动生成视频..." : "点击「录制当前播放」开始"}
                   </div>
                 )}
 
@@ -920,10 +878,6 @@ export default function MapPage() {
                     className="text-xs px-4 py-1.5 rounded bg-emerald-700 hover:bg-emerald-600 text-white disabled:opacity-50"
                   >
                     🎥 录制当前播放
-                  </button>
-                  <button onClick={generateVideo} disabled={videoGenerating || !mapData}
-                    className="text-xs px-4 py-1.5 rounded bg-violet-700 hover:bg-violet-600 text-white disabled:opacity-50">
-                    {videoGenerating ? "渲染中..." : videoName ? "重新生成" : "开始生成"}
                   </button>
                 </div>
               </div>

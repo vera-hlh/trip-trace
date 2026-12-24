@@ -226,6 +226,10 @@ ipcMain.handle("start-capture", async (_event, options: {
   } else {
     width = Math.max(640, area.width);
     height = Math.round((width * 9) / 16);
+    if (height > area.height) {
+      height = Math.max(360, area.height);
+      width = Math.round((height * 16) / 9);
+    }
   }
   const query = new URLSearchParams();
   query.set("mapExport", "1");

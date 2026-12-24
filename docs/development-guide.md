@@ -89,7 +89,7 @@ backend/
 │   │   ├── archive_service.py     # 智能归档算法
 │   │   ├── remark_service.py      # 备注写入
 │   │   ├── map_service.py         # 地图生成
-│   │   └── video_service.py       # 视频导出
+│   │   └── map_service.py         # 地图数据/旧版 HTML
 │   └── utils/               # 工具函数
 │       ├── file_utils.py
 │       ├── image_utils.py
